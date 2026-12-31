@@ -79,6 +79,25 @@ Keep the installer modules and credentials private. If you previously ran
 Preserve any local work and restore the original non-Git installer directory
 before using this workflow. Git belongs in `~/jnixos`.
 
+## Automatic time zone
+
+When you connect to a network, GeoClue asks [BeaconDB](https://beacondb.net/)
+for a city-level estimate based on your public IP. Nearby Wi-Fi identifiers
+and cellular data are excluded. BeaconDB's [privacy notice](https://beacondb.net/privacy/)
+describes its access logs. The Mac maps the estimate to a time zone locally
+and keeps the last zone while offline.
+
+Hover over the clock to see the zone and UTC offset, or run
+`timedatectl show -p Timezone --value` for its full name. **Auto** recalculates
+daylight using the zone's reference city when the zone changes. Manually
+selected Light or Dark stays selected.
+
+A VPN or a network routed through another region can give the wrong zone.
+To retry after reconnecting, run `sudo systemctl restart automatic-timezoned`.
+For manual control, set `macbook.automaticTimeZone = false;` in your NixOS
+configuration and redeploy. You can then use `sudo timedatectl set-timezone`
+with a zone from `timedatectl list-timezones`.
+
 ## Window controls
 
 Hold **Caps Lock** and press **Space** to open **Window Controls**.

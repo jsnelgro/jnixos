@@ -13,7 +13,9 @@
 #   for password-only unlock if the fingerprint prompt slows you down.
 #
 # Appearance
-#   Auto follows sunrise and sunset at the time zone's reference city offline.
+#   The system finds its time zone from the public IP via BeaconDB. Set
+#   macbook.automaticTimeZone = false to keep the zone under manual control.
+#   Auto calculates daylight at the time zone's reference city offline.
 #   Check the zone with timedatectl. Zones without a city use 07:00–19:00.
 #   Ctrl+Cmd+T or the bar icon switches Auto ◐ ↔ Dark ☾. From Light ☀ it
 #   goes to Dark. Hover to see the current mode and the palette in use.
@@ -86,6 +88,11 @@ let
     };
     generations = mkOption { type = types.addCheck types.int (n: n >= 2); default = 8; };
     touchID = mkOption { type = types.bool; default = true; };
+    automaticTimeZone = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Update the system time zone using IP geolocation on network changes.";
+    };
     clipboardItems = mkOption { type = types.ints.unsigned; default = 50; };
     theme = {
       defaultMode = mkOption { type = types.enum ([ "auto" ] ++ modes); default = "auto"; };
@@ -183,6 +190,35 @@ let
           serviceConfig = { Nice = 19; IOSchedulingClass = "idle"; };
         };
       };
+
+    timeZone.nixos = { config, ... }: lib.mkIf cfg.automaticTimeZone {
+      # GeoClue estimates the city. automatic-timezoned maps it to an IANA
+      # zone locally and asks timedated to update /etc/localtime.
+      services.automatic-timezoned.enable = true;
+      systemd.services.automatic-timezoned.serviceConfig = {
+        Restart = "on-failure";
+        RestartSec = "30s";
+      };
+      services.geoclue2 = {
+        # The NixOS module already starts an agent for the time-zone service.
+        enableDemoAgent = false;
+        whitelistedAgents = [ "geoclue-demo-agent" ];
+        enableWifi = false;
+        enableNmea = false;
+        enable3G = false;
+        enableCDMA = false;
+        enableModemGPS = false;
+        submitData = false;
+      };
+      # GeoClue 2.8 needs an explicit IP method. The NixOS module only
+      # writes the provider URL under [wifi] when Wi-Fi lookups are enabled.
+      environment.etc."geoclue/geoclue.conf".text = lib.mkAfter ''
+        [ip]
+        enable=true
+        method=ichnaea
+        url=${config.services.geoclue2.geoProviderUrl}
+      '';
+    };
 
     laptop.nixos = { config, ... }: {
       services.power-profiles-daemon.enable = true;
@@ -1107,7 +1143,7 @@ let
             };
             clock = {
               format = "{:%a  %b %d   %H:%M}";
-              tooltip-format = "<tt>{calendar}</tt>";
+              tooltip-format = "{:%Z (UTC%z)}\n<tt>{calendar}</tt>";
             };
           } ];
         };
