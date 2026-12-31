@@ -2,8 +2,6 @@
 /owner.nix
 /machine.nix
 /hardware-configuration.nix
-/flake.nix
-/flake.lock
 /local.nix
 /secrets/
 /secrets.nix

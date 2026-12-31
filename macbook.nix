@@ -1,41 +1,8 @@
 # Aurora Minimal · M1 MacBook · NixOS + Home Manager
 #
-# First install
-#   Install Aurora NixOS Minimal, finish first boot and sign in at the console.
-#   Connect to the internet. Keep the installer-generated machine.nix and
-#   owner.nix unchanged. This module includes the Home Manager profile.
-#
-# 1. From the directory containing this file, run
-#
-#      id -un
-#      sudo install -m 0644 macbook.nix /etc/nixos/macbook.nix
-#      sudoedit /etc/nixos/flake.nix
-#
-# 2. Add these lines next to inputs.aurora.url
-#
-#      inputs.home-manager.url = "github:nix-community/home-manager";
-#      inputs.home-manager.inputs.nixpkgs.follows = "aurora/nixpkgs";
-#
-#    In the outputs argument list, change { aurora, ... } to
-#    { aurora, home-manager, ... } and keep the trailing colon.
-#
-#    Inside the modules list, add these three entries immediately after
-#    ./owner.nix. Replace your-login with the output of id -un from step 1.
-#
-#      home-manager.nixosModules.home-manager
-#      ./macbook.nix
-#      { macbook.user = "your-login"; }
-#
-# 3. Save the flake, lock the Home Manager input and build the desktop.
-#    Run each command only after the preceding one succeeds.
-#
-#      sudo nix flake lock /etc/nixos
-#      sudo nixos-rebuild build --flake /etc/nixos#aurora
-#      sudo nixos-rebuild boot --flake /etc/nixos#aurora
-#
-#    Reboot and sign in to Niri with your Aurora account. If needed, press
-#    Escape at GRUB to select the original Minimal generation.
-#    Later edits use sudo nixos-rebuild switch --flake /etc/nixos#aurora.
+# The flake selects the account created by Aurora Minimal and imports this
+# module with Home Manager. Keep /etc/nixos/machine.nix and owner.nix in place.
+# See README.md for first boot, updates and recovery from ~/jnixos.
 #
 # Maintenance and sign-in
 #   Weekly cleanup retains eight system generations including the current

@@ -1,57 +1,108 @@
 # jnixos
 
-A single [NixOS module](macbook.nix) for an M1 MacBook running
-[Aurora Minimal](https://github.com/aurora-silicon/nixos-aurora).
-NixOS manages power, keyboard remapping, and Steam. Home Manager configures
-Niri, Waybar, Fuzzel, Foot, and the desktop themes.
+A personal desktop for an M1 MacBook running [Aurora NixOS Minimal](https://github.com/aurora-silicon/nixos-aurora).
+[flake.nix](flake.nix) connects Aurora and Home Manager. [macbook.nix](macbook.nix)
+contains the system and desktop features, including Niri, Waybar, Steam and theming.
+Home Manager uses Aurora's pinned nixpkgs.
 
-## Connect a running Mac
+## Start here
 
-Clone over HTTPS as your normal user. Cloning and pulling this public
-repository work without a GitHub login or an SSH key. If Git is missing,
-run `nix shell nixpkgs#git` first.
+Complete Aurora Minimal's first boot and sign in as the account you created.
+Keep these files in place on the Mac.
+
+| File | What the flake reads |
+| --- | --- |
+| `/etc/nixos/machine.nix` | Disk and partition identities, installer profile and system state version |
+| `/etc/nixos/owner.nix` | The account, hostname and first-boot settings |
+
+Keep the working configuration in `/etc/nixos` as a fallback. This checkout
+doesn't use its flake or the old copy of `macbook.nix`. No edits, symlinks
+or file copies into `/etc/nixos` are needed.
+
+### Get the checkout
+
+Use your regular login for Git. Public HTTPS pulls work without GitHub
+credentials. If Git is missing, run `nix shell nixpkgs#git` first.
+
+For a fresh checkout, run
 
 ```sh
 git clone https://github.com/jsnelgro/jnixos.git ~/jnixos
 cd ~/jnixos
-diff -u /etc/nixos/macbook.nix macbook.nix
 ```
 
-No output from `diff` means the files match. You're done. If they differ,
-the lines marked `-` are from the installed copy and the lines marked `+`
-are from Git. Keep any changes you made on the Mac before applying an update.
+If you already have the old checkout, back it up before the first pull.
+This release starts tracking `flake.nix` and `flake.lock`. Git can overwrite
+previously ignored copies of those files.
 
-## Pull updates
+```sh
+cd ~/jnixos &&
+  backup=$(mktemp -d "$HOME/jnixos-backup.XXXXXXXX") &&
+  cp -a "$HOME/jnixos" "$backup/" &&
+  echo "Backup saved in $backup" &&
+  git pull --ff-only
+```
 
-The working copy lives in `~/jnixos`. The Mac still boots from the Aurora
-flake in `/etc/nixos`. Pulling changes leaves the running system alone.
+If Git reports conflicting changes or unrelated histories, stop and review
+the backup. Keep any local customizations. Avoid force-resetting your copy.
+
+### First boot from this repo
+
+Review the checkout first. Aurora's owner file can be readable only by root,
+so use `sudo` for NixOS here. The first build checks the full system without
+activating it. The second command selects it for the next boot.
+
+```sh
+cd ~/jnixos &&
+  sudo nixos-rebuild build --no-link --no-write-lock-file --flake .#aurora &&
+  sudo nixos-rebuild boot --no-write-lock-file --flake .#aurora
+```
+
+A warning about skipping lock file writes for `machine` and `owner` is expected.
+Reboot only after both succeed. If either fails, keep the current generation
+running. You can choose a previous generation by pressing Esc at GRUB.
+
+The flake detects the single normal account in Aurora Minimal's generated
+`owner.nix`. On a multi-user system, select the account with
+`macbook.user = "your-login";` in the local owner module before building.
+Keep the checkout at `~/jnixos` under that account so Aurora can find it.
+
+## Everyday use
+
+Pull as your normal user, review the changes and apply them when ready.
 
 ```sh
 cd ~/jnixos
 git pull --ff-only
-diff -u /etc/nixos/macbook.nix macbook.nix
+sudo nixos-rebuild switch --no-write-lock-file --flake .#aurora
 ```
 
-### Apply a reviewed change
+Use `test` in place of `switch` to try a change without changing the boot
+default. After booting the version from this repo, run `sudo aurora-update`
+for channel updates. The flake sets `aurora.update.flake` to the checkout
+and retains `channel-testing` and Aurora's history checks. The updater
+changes this checkout's lock file and switches the system. For details,
+see [Aurora updates](https://github.com/aurora-silicon/nixos-aurora/blob/main/docs/updates.md).
 
-Run these commands from `~/jnixos` after reviewing the diff. They back up
-the installed module, copy only the new module, and build before switching.
-The backup is replaced on each install.
+### Lock file and privacy
+
+The public [flake.lock](flake.lock) pins Aurora, Home Manager and all their
+dependencies. The rebuild commands above read the two local modules without
+saving their paths and hashes in Git. Both modules enter the local Nix store.
+Keep password hashes and secrets outside them.
+
+`sudo aurora-update` writes the lock file and may add the two local hashes.
+Review `git diff -- flake.lock` before committing updates. After changing either
+installer file or reinstalling Aurora, refresh any saved hashes before rebuilding.
 
 ```sh
-sudo install -m 0600 /etc/nixos/macbook.nix /root/macbook.nix.previous &&
-  sudo install -m 0644 macbook.nix /etc/nixos/macbook.nix &&
-  sudo nixos-rebuild build --flake /etc/nixos#aurora &&
-  sudo nixos-rebuild switch --flake /etc/nixos#aurora
+cd ~/jnixos
+sudo nix flake update machine owner --refresh
 ```
 
-If the build fails, the installed file has already changed. To restore the
-previous file and reapply it, run this before another install.
-
-```sh
-sudo install -m 0644 /root/macbook.nix.previous /etc/nixos/macbook.nix &&
-  sudo nixos-rebuild switch --flake /etc/nixos#aurora
-```
+Stage desktop changes with `git add -- macbook.nix`. Keep the contents of
+`owner.nix` and `machine.nix` out of the public repository. Pushing requires
+GitHub write access.
 
 ## Desktop controls
 
@@ -62,28 +113,3 @@ sudo install -m 0644 /root/macbook.nix.previous /etc/nixos/macbook.nix &&
 | Choose a specific mode | Search for Set Auto Mode, Set Light Mode, or Set Dark Mode. |
 | Check the current theme | Run `mac-theme status`. Auto follows the time zone's reference city offline. |
 | Toggle gaming shortcuts | Search for Toggle Gaming Keys. ⌘ Space stays available in gaming mode. |
-
-## Version control
-
-Edit `macbook.nix` in the checkout. Test the change with the steps above,
-then review what will be committed.
-
-```sh
-git add -- macbook.nix
-git diff --cached
-git commit -m "Adjust desktop preferences"
-```
-
-Local commits work offline. Publishing with `git push` requires GitHub
-write access. You can also make changes from another signed-in device and
-only pull on the Mac.
-
-Keep account details, hardware identifiers, passwords, and keys out of
-this public repository. The machine's `owner.nix`, `machine.nix`,
-`flake.nix`, and `flake.lock` stay in `/etc/nixos`.
-
-## Fresh install
-
-Start with Aurora NixOS Minimal and complete first boot. Follow the
-[setup comments at the top of the module](macbook.nix#L1-L38) to connect
-Home Manager and the module to the installer-generated flake.
