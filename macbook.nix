@@ -23,7 +23,7 @@
 #   Swaylock picks up the wallpaper and indicator colors on each new lock.
 #
 # Cmd+Space searches applications and actions together. Type Calculator,
-# Emoji, Clipboard History, Do Not Disturb, Night Tint, Gaming Keys,
+# Displays, Emoji, Clipboard History, Do Not Disturb, Night Tint, Gaming Keys,
 # Process Monitor, Keyboard Shortcuts, or System Controls, then press Return.
 # In gaming mode use Cmd+Space and select Toggle Gaming Keys to switch back.
 # The top bar's Menu also works. Aurora GameMode runs independently.
@@ -233,6 +233,50 @@ let
             (_: "org.gnome.FileRoller.desktop");
       };
     };
+
+    # Seed only the positions. After the first save, Displays owns monitor.kdl.
+    displays.home = { config, osConfig, pkgs, ... }:
+      let
+        niri = "${osConfig.programs.niri.package}/bin/niri";
+        initialLayout = pkgs.writeShellScript "mac-initial-layout" ''
+          set -euo pipefail
+          file=${lib.escapeShellArg "${config.xdg.configHome}/niri/monitor.kdl"}
+          [[ ! -e $file && ! -L $file ]] || exit 0
+
+          # Niri reports logical dimensions after scaling and rotation.
+          # Center both screens on the wider one with their edges touching.
+          layout=$(${niri} msg -j outputs | ${pkgs.jq}/bin/jq -r '
+            [.[] | select(.logical != null)] | select(length == 2)
+            | (.[] | select(.name | startswith("eDP-"))) as $panel
+            | (.[] | select(.name | startswith("eDP-") | not)) as $top
+            | ([$panel.logical.width, $top.logical.width] | max) as $width
+            | def place($y):
+                (($width - .logical.width) / 2 | floor) as $x
+                | "output \(.name | tojson) { position x=\($x) y=\($y); }";
+            ($top | place(0)), ($panel | place($top.logical.height))')
+          [[ -n $layout ]] || exit 0
+
+          # Publish atomically, without replacing a layout saved in the meantime.
+          tmp=$(mktemp "$file.XXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+          printf '%s\n' "$layout" > "$tmp"
+          ${niri} validate --config "$tmp"
+          ln -T "$tmp" "$file"
+          ${niri} msg action load-config-file
+        '';
+        displays = pkgs.writeShellScriptBin "mac-displays" ''
+          # The external screen may have been plugged in after login.
+          ${initialLayout} || true
+          exec ${pkgs.nwg-displays}/bin/nwg-displays
+        '';
+      in {
+        wayland.windowManager.niri.extraConfig = lib.mkAfter ''
+          spawn-at-startup "${initialLayout}"
+        '';
+        home.packages = [ displays ];
+        xdg.desktopEntries.mac-displays = action "Displays" "video-display"
+          "${displays}/bin/mac-displays" [ "monitors" "arrange" "position" "screen" "resolution" "scale" ];
+      };
 
     # NixOS owns the display manager, compositor and portal integration.
     # Home Manager owns the layout, shortcuts and the second gaming layout.
@@ -447,6 +491,7 @@ let
           osd = "${pkgs.swayosd}/bin/swayosd-client";
           niriConfig = inGame: ''
             include "${layout}"
+            include optional=true "${config.xdg.configHome}/niri/monitor.kdl"
             ${lib.optionalString inGame "recent-windows { off; }"}
             binds {
                 ${lib.optionalString (!inGame) desktopKeys}
@@ -768,7 +813,7 @@ let
             'Set Auto Mode' 'Set Light Mode' 'Set Dark Mode' 'Files' 'Terminal' 'Steam' \
             "Gaming keys ($game)" "Do Not Disturb ($quiet)" "Night tint ($night)" \
             'Calculator' 'Emoji' ${lib.optionalString (clipboardItems > 0) "'Clipboard history' 'Clear history'"} \
-            'Wi-Fi' 'Bluetooth' 'Sound' 'Balanced power' 'Low power' \
+            'Wi-Fi' 'Bluetooth' 'Displays' 'Sound' 'Balanced power' 'Low power' \
             'Shortcuts' 'Lock screen' 'Sleep' 'Log out' 'Restart' 'Shut down' |
             fuzzel --dmenu --only-match --prompt="Controls  " --lines=12) || exit 0
           case "$choice" in
@@ -789,6 +834,7 @@ let
             'Clipboard history') exec ${tools} history ;;
             'Clear history') exec ${tools} clear ;;
             Bluetooth)    exec blueman-manager ;;
+            Displays)     exec ${command config "displays"} ;;
             Sound)        exec pavucontrol ;;
             'Balanced power') exec powerprofilesctl set balanced ;;
             'Low power')  exec powerprofilesctl set power-saver ;;

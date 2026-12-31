@@ -79,6 +79,22 @@ Keep the installer modules and credentials private. If you previously ran
 Preserve any local work and restore the original non-Git installer directory
 before using this workflow. Git belongs in `~/jnixos`.
 
+## Displays
+
+With the MacBook open and one external display active, the first login
+centers the external display above the laptop. If you connect it after
+login, press **⌘ Space** and open **Displays** to set the initial layout.
+Move the pointer up through the shared edge to reach the external screen.
+
+To rearrange screens, open **Displays**, drag the rectangles so their edges
+touch, then click **Apply** and **Keep**. You can also use the bar's
+**Menu → Displays**. No rebuild is needed.
+
+Niri reads the layout from `~/.config/niri/monitor.kdl` in both normal and
+gaming mode. It stays local across rebuilds. The automatic placement only
+runs when that file is absent. If you change ports or monitors, use
+**Displays** to adjust the saved positions.
+
 ## Trackpad
 
 | Gesture | Action |
