@@ -103,6 +103,7 @@ until the patch is reviewed. Classic scrolling stays enabled.
 | Action | How to use it |
 | --- | --- |
 | Find apps and system actions | Press ⌘ Space and start typing. |
+| Open Neovim | Run `nvim` in a terminal. |
 | Switch between Auto and Dark | Press ⌃⌘T or click the theme icon in Waybar. |
 | Choose a specific mode | Search for Set Auto Mode, Set Light Mode, or Set Dark Mode. |
 | Check the current theme | Run `mac-theme status`. Auto follows the time zone's reference city offline. |

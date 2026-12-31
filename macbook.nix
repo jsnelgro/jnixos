@@ -209,7 +209,7 @@ let
 
       home = { pkgs, ... }: {
         home.packages = with pkgs; [
-          file-roller papers loupe gnome-text-editor nautilus
+          file-roller papers loupe gnome-text-editor nautilus neovim
           playerctl brightnessctl pavucontrol libnotify wl-clipboard
         ];
         programs.btop.enable = true;
