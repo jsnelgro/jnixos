@@ -1,0 +1,21 @@
+# Aurora installer and host-local files
+/owner.nix
+/machine.nix
+/hardware-configuration.nix
+/flake.nix
+/flake.lock
+/local.nix
+/secrets/
+/secrets.nix
+*.key
+*.pem
+.env
+.env.*
+
+# Nix and editor output
+/result
+/result-*
+.direnv/
+.DS_Store
+*.swp
+*~
