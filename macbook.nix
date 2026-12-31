@@ -1,7 +1,7 @@
 # Aurora Minimal · M1 MacBook · NixOS + Home Manager
 #
-# The flake selects the account created by Aurora Minimal and imports this
-# module with Home Manager. Keep /etc/nixos/machine.nix and owner.nix in place.
+# The import in Aurora's owner.nix supplies the login. default.nix connects
+# Home Manager and this module. Keep the installer files in /etc/nixos.
 # See README.md for first boot, updates and recovery from ~/jnixos.
 #
 # Maintenance and sign-in

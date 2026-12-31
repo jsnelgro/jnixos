@@ -1,108 +1,83 @@
 # jnixos
 
-A personal desktop for an M1 MacBook running [Aurora NixOS Minimal](https://github.com/aurora-silicon/nixos-aurora).
-[flake.nix](flake.nix) connects Aurora and Home Manager. [macbook.nix](macbook.nix)
-contains the system and desktop features, including Niri, Waybar, Steam and theming.
-Home Manager uses Aurora's pinned nixpkgs.
+Niri, Home Manager, Steam and desktop theming for an M1 MacBook running
+[Aurora NixOS Minimal](https://github.com/aurora-silicon/nixos-aurora).
+The desktop lives in [macbook.nix](macbook.nix). Aurora manages the hardware,
+accounts, bootloader, system packages and update channel.
 
-## Start here
+## One-time setup
 
-Complete Aurora Minimal's first boot and sign in as the account you created.
-Keep these files in place on the Mac.
-
-| File | What the flake reads |
-| --- | --- |
-| `/etc/nixos/machine.nix` | Disk and partition identities, installer profile and system state version |
-| `/etc/nixos/owner.nix` | The account, hostname and first-boot settings |
-
-Keep the working configuration in `/etc/nixos` as a fallback. This checkout
-doesn't use its flake or the old copy of `macbook.nix`. No edits, symlinks
-or file copies into `/etc/nixos` are needed.
-
-### Get the checkout
-
-Use your regular login for Git. Public HTTPS pulls work without GitHub
-credentials. If Git is missing, run `nix shell nixpkgs#git` first.
-
-For a fresh checkout, run
+Start with Aurora Minimal after first boot. Keep its generated
+`/etc/nixos/flake.nix`, `flake.lock`, `machine.nix` and account settings.
+Use your normal account for Git. For a fresh checkout, run
 
 ```sh
 git clone https://github.com/jsnelgro/jnixos.git ~/jnixos
 cd ~/jnixos
 ```
 
-If you already have the old checkout, back it up before the first pull.
-This release starts tracking `flake.nix` and `flake.lock`. Git can overwrite
-previously ignored copies of those files.
+For an existing checkout, run `cd ~/jnixos && git pull --ff-only` instead.
+If you copied the installer files into the checkout before this repo tracked
+`flake.nix` and `flake.lock`, back up the directory first.
 
-```sh
-cd ~/jnixos &&
-  backup=$(mktemp -d "$HOME/jnixos-backup.XXXXXXXX") &&
-  cp -a "$HOME/jnixos" "$backup/" &&
-  echo "Backup saved in $backup" &&
-  git pull --ff-only
+**Coming from the earlier setup?** If you manually added Home Manager,
+`./macbook.nix` and `macbook.user` to the system flake, undo those additions
+before enabling this import. Keep Aurora's own modules, inputs and overlays.
+Remove any previous custom `aurora.update.flake` override so Aurora uses
+`/etc/nixos#aurora`. If you only used the standalone checkout, the original
+system flake already works as is.
+
+Run `id -un` to get your login, then `sudoedit /etc/nixos/owner.nix`.
+Add **one line** inside the existing module, replacing `your-login`.
+If there is an `imports` list, append the parenthesized expression to it.
+
+```nix
+imports = [ (import ./jnixos { user = "your-login"; }) ];
 ```
 
-If Git reports conflicting changes or unrelated histories, stop and review
-the backup. Keep any local customizations. Avoid force-resetting your copy.
-
-### First boot from this repo
-
-Review the checkout first. Aurora's owner file can be readable only by root,
-so use `sudo` for NixOS here. The first build checks the full system without
-activating it. The second command selects it for the next boot.
+Keep the original user, wheel membership, hostname and first-boot settings.
+From the checkout, build the system and select it for the next boot.
 
 ```sh
-cd ~/jnixos &&
-  sudo nixos-rebuild build --no-link --no-write-lock-file --flake .#aurora &&
-  sudo nixos-rebuild boot --no-write-lock-file --flake .#aurora
+./deploy boot
 ```
 
-A warning about skipping lock file writes for `machine` and `owner` is expected.
-Reboot only after both succeed. If either fails, keep the current generation
-running. You can choose a previous generation by pressing Esc at GRUB.
-
-The flake detects the single normal account in Aurora Minimal's generated
-`owner.nix`. On a multi-user system, select the account with
-`macbook.user = "your-login";` in the local owner module before building.
-Keep the checkout at `~/jnixos` under that account so Aurora can find it.
+Reboot only after the command succeeds. For recovery, press Esc at GRUB and
+choose the previous generation.
 
 ## Everyday use
-
-Pull as your normal user, review the changes and apply them when ready.
 
 ```sh
 cd ~/jnixos
 git pull --ff-only
-sudo nixos-rebuild switch --no-write-lock-file --flake .#aurora
+./deploy
 ```
 
-Use `test` in place of `switch` to try a change without changing the boot
-default. After booting the version from this repo, run `sudo aurora-update`
-for channel updates. The flake sets `aurora.update.flake` to the checkout
-and retains `channel-testing` and Aurora's history checks. The updater
-changes this checkout's lock file and switches the system. For details,
-see [Aurora updates](https://github.com/aurora-silicon/nixos-aurora/blob/main/docs/updates.md).
+Review changes before deploying. [deploy](deploy) installs the working copies
+of three tracked files in `/etc/nixos/jnixos` and runs
+`sudo nixos-rebuild switch --flake /etc/nixos#aurora`. Edit them in Git.
+The next deploy replaces the installed copies.
 
-### Lock file and privacy
+| File | Role |
+| --- | --- |
+| [default.nix](default.nix) | Connects Home Manager to your local account |
+| [macbook.nix](macbook.nix) | System and desktop features |
+| [flake.lock](flake.lock) | Supplies the Home Manager revision and hash |
 
-The public [flake.lock](flake.lock) pins Aurora, Home Manager and all their
-dependencies. The rebuild commands above read the two local modules without
-saving their paths and hashes in Git. Both modules enter the local Nix store.
-Keep password hashes and secrets outside them.
+The module uses Aurora's nixpkgs. The system lock stays at
+`/etc/nixos/flake.lock`. Use `sudo aurora-update` for Aurora channel updates.
+No custom flake flags are needed. The standalone [flake.nix](flake.nix)
+remains available for existing users and is not deployed.
 
-`sudo aurora-update` writes the lock file and may add the two local hashes.
-Review `git diff -- flake.lock` before committing updates. After changing either
-installer file or reinstalling Aurora, refresh any saved hashes before rebuilding.
+Use `./deploy build` to build without activating, `./deploy test` to try
+the system until reboot, or `./deploy boot` to select the next boot. All
+three install the module files first. If a build fails, correct or revert
+the change in your checkout and deploy again before the next Aurora update.
 
-```sh
-cd ~/jnixos
-sudo nix flake update machine owner --refresh
-```
-
-Stage desktop changes with `git add -- macbook.nix`. Keep the contents of
-`owner.nix` and `machine.nix` out of the public repository. Pushing requires
-GitHub write access.
+Keep the installer modules and credentials private. If you previously ran
+`git init` inside `/etc/nixos`, the outer flake may omit new untracked files.
+Preserve any local work and restore the original non-Git installer directory
+before using this workflow. Git belongs in `~/jnixos`.
 
 ## Desktop controls
 

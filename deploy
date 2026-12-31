@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+action=${1:-switch}
+if (( $# > 1 )) || [[ ! $action =~ ^(build|test|boot|switch)$ ]]; then
+  echo "Usage: ./deploy [build|test|boot|switch]" >&2
+  exit 2
+fi
+
+cd -- "$(dirname -- "$0")"
+files=(default.nix macbook.nix flake.lock)
+git ls-files --error-unmatch -- "${files[@]}" >/dev/null
+for file in "${files[@]}"; do
+  if [[ ! -f $file || -L $file ]]; then
+    echo "Expected a regular file: $file" >&2
+    exit 1
+  fi
+done
+
+# Avoid switching to a bare Minimal desktop if the import is missing.
+if ! sudo grep -Eq '^[^#]*\./jnixos([ /;)]|$)' /etc/nixos/owner.nix; then
+  echo "Add the ./jnixos import to /etc/nixos/owner.nix first. See README.md." >&2
+  exit 1
+fi
+
+sudo install -Dm644 -t /etc/nixos/jnixos "${files[@]}"
+sudo nixos-rebuild "$action" --flake /etc/nixos#aurora
