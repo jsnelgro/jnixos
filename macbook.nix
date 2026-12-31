@@ -1,0 +1,1490 @@
+# Aurora Minimal · M1 MacBook · NixOS + Home Manager
+#
+# First install
+#   Install Aurora NixOS Minimal, finish first boot and sign in at the console.
+#   Connect to the internet. Keep the installer-generated machine.nix and
+#   owner.nix unchanged. This module includes the Home Manager profile.
+#
+# 1. From the directory containing this file, run
+#
+#      id -un
+#      sudo install -m 0644 macbook.nix /etc/nixos/macbook.nix
+#      sudoedit /etc/nixos/flake.nix
+#
+# 2. Add these lines next to inputs.aurora.url
+#
+#      inputs.home-manager.url = "github:nix-community/home-manager";
+#      inputs.home-manager.inputs.nixpkgs.follows = "aurora/nixpkgs";
+#
+#    In the outputs argument list, change { aurora, ... } to
+#    { aurora, home-manager, ... } and keep the trailing colon.
+#
+#    Inside the modules list, add these three entries immediately after
+#    ./owner.nix. Replace your-login with the output of id -un from step 1.
+#
+#      home-manager.nixosModules.home-manager
+#      ./macbook.nix
+#      { macbook.user = "your-login"; }
+#
+# 3. Save the flake, lock the Home Manager input and build the desktop.
+#    Run each command only after the preceding one succeeds.
+#
+#      sudo nix flake lock /etc/nixos
+#      sudo nixos-rebuild build --flake /etc/nixos#aurora
+#      sudo nixos-rebuild boot --flake /etc/nixos#aurora
+#
+#    Reboot and sign in to Niri with your Aurora account. If needed, press
+#    Escape at GRUB to select the original Minimal generation.
+#    Later edits use sudo nixos-rebuild switch --flake /etc/nixos#aurora.
+#
+# Maintenance and sign-in
+#   Weekly cleanup retains eight system generations including the current
+#   one, plus any newer than the active profile. Only the system profile is
+#   pruned. Store optimisation runs on AC. Aurora updates stay manual.
+#   To enroll Touch ID run fprintd-enroll after password login. At the lock
+#   screen press Return, then touch the sensor. Set macbook.touchID = false
+#   for password-only unlock if the fingerprint prompt slows you down.
+#
+# Appearance
+#   Auto follows sunrise and sunset at the time zone's reference city offline.
+#   Check the zone with timedatectl. Zones without a city use 07:00–19:00.
+#   Ctrl+Cmd+T or the bar icon switches Auto ◐ ↔ Dark ☾. From Light ☀ it
+#   goes to Dark. Hover to see the current mode and the palette in use.
+#   Cmd+Space > Set Auto Mode, Set Light Mode, Set Dark Mode or Toggle Auto / Dark.
+#   mac-theme accepts auto, light, dark, toggle and status. Your choice
+#   persists across logins. Switching needs no rebuild or network access.
+#   Swaylock picks up the wallpaper and indicator colors on each new lock.
+#
+# Cmd+Space searches applications and actions together. Type Calculator,
+# Emoji, Clipboard History, Do Not Disturb, Night Tint, Gaming Keys,
+# Process Monitor, Keyboard Shortcuts, or System Controls, then press Return.
+# In gaming mode use Cmd+Space and select Toggle Gaming Keys to switch back.
+# The top bar's Menu also works. Aurora GameMode runs independently.
+#
+# Shortcuts (Cmd is Super, Option is Alt)
+#   Cmd+Space           Search              Ctrl+Cmd+T         Auto / Dark
+#   Cmd+Return          Open Foot           Cmd+Shift+H        Home folder
+#   Cmd+Tab             App picker (Return) Cmd+grave          Same app windows
+#   Option+Tab          All windows         Space in Files     Preview
+#   Cmd+Q / Cmd+W       Close app / tab     Cmd+Ctrl+Q         Lock screen
+#   Cmd+M / Cmd+H       Hide window / app   Cmd+Shift+M        Show Hidden
+#   Cmd+Option+M        Move back to Main   Cmd+Ctrl+F         Fullscreen
+#   Ctrl+Up             Overview            Ctrl+Left / Right  Change space in apps
+#   Ctrl+Option+Left / Right                Change space even on an empty desktop
+#   Cmd+Ctrl+arrows     Focus tiles         Add Shift          Move tiles
+#   Cmd+Ctrl+R          Cycle widths        Cmd+Ctrl+V         Float / tile
+#   Cmd+Shift+3 / 4 / 5 Capture screen / selection / window
+#   Cmd+arrows          Line / document     Option+Left/Right  Word
+#   Cmd+C / V           Copy / paste        Ctrl+C in Foot     Interrupt
+#   Cmd+Shift+Q         End the session after confirmation
+#
+# Emoji, calculator and clipboard results are copied. Paste with Cmd+V.
+# Cmd+Shift+V goes to the app as Ctrl+Shift+V, as does Cmd+Option+Shift+V.
+# Clipboard history lives in the session runtime directory. Untagged
+# secrets may be saved. Use Menu > Clear history or set macbook.clipboardItems = 0.
+# Night tint can affect screenshots.
+#
+# Steam downloads Valve's client on first launch. Select the bundled
+# Aurora-Proton in each Windows game's Properties > Compatibility.
+#
+# https://aurorasilicon.org/nixos-aurora/docs/modules/
+# https://aurorasilicon.org/nixos-aurora/docs/gaming/
+{ config, lib, ... }:
+
+let
+  inherit (lib) mkOption types;
+  cfg = config.macbook;
+  inherit (cfg) theme clipboardItems;
+  modes = [ "dark" "light" ];
+  forModes = f: lib.genAttrs modes (mode: f mode theme.${mode});
+  fallbackMode = if theme.defaultMode == "light" then "light" else "dark";
+  fallback = theme.${fallbackMode};
+  active = ".local/state/macbook-theme/current";
+
+  # A palette can be overridden one color at a time from owner.nix.
+  palette = defaults: lib.mapAttrs (key: default: mkOption {
+    inherit default;
+    type = if lib.elem key [ "gtk" "icons" ] then types.str
+           else types.strMatching "[0-9a-fA-F]{6}";
+  }) defaults;
+
+  # User-facing options. Each default can be overridden in owner.nix.
+  preferences = {
+    user = mkOption {
+      type = types.nonEmptyStr;
+      description = "Aurora login created at first boot";
+    };
+    generations = mkOption { type = types.addCheck types.int (n: n >= 2); default = 8; };
+    touchID = mkOption { type = types.bool; default = true; };
+    clipboardItems = mkOption { type = types.ints.unsigned; default = 50; };
+    theme = {
+      defaultMode = mkOption { type = types.enum ([ "auto" ] ++ modes); default = "auto"; };
+      systemAccent = mkOption {
+        type = types.enum [ "blue" "teal" "green" "yellow" "orange" "red" "pink" "purple" "slate" ];
+        default = "teal";
+      };
+      dark = palette {
+        gtk = "Adwaita-dark";
+        icons = "Papirus-Dark";
+        background = "111820"; surface = "18212c"; panel = "151e29";
+        text = "e3ebf4"; muted = "a4b6c8"; accent = "8ddbc9";
+        selection = "304451"; border = "435360";
+        warning = "f9c67f"; critical = "ff938d";
+      };
+      light = palette {
+        gtk = "Adwaita";
+        icons = "Papirus-Light";
+        background = "edf2f5"; surface = "ffffff"; panel = "f8fbfc";
+        text = "182635"; muted = "506478"; accent = "006b5e";
+        selection = "d6eee9"; border = "acc0ca";
+        warning = "8e5100"; critical = "b12939";
+      };
+    };
+  };
+
+  # Shared constructors for the user modules.
+  command = hm: name: "${hm.home.profileDirectory}/bin/mac-${name}";
+  action = name: icon: exec: keywords: {
+    inherit name icon exec;
+    categories = [ "Utility" ];
+    settings.Keywords = lib.concatStringsSep ";" keywords + ";";
+  };
+  sessionService = description: exec: {
+    Unit = {
+      Description = description;
+      PartOf = [ "graphical-session.target" ];
+      After = [ "niri.service" ];
+      ConditionEnvironment = "NIRI_SOCKET";
+    };
+    Service = {
+      ExecStart = exec;
+      Slice = "session.slice";
+      Restart = "on-failure";
+      RestartSec = 2;
+    };
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
+
+  # Each named feature below is a top-level module. Nix merges its deferred
+  # NixOS and Home Manager contributions before either profile is evaluated.
+  features = {
+    profile = { config, ... }:
+      let userProfile = config.home; in {
+        nixos = { config, pkgs, ... }: {
+          assertions = [
+            {
+              assertion = config.aurora.desktop == "minimal" && pkgs.stdenv.hostPlatform.isAarch64;
+              message = "This profile targets Aurora Minimal on Apple Silicon.";
+            }
+            {
+              assertion = config.users.users.${cfg.user}.isNormalUser or false;
+              message = "Set macbook.user to the Aurora login you created at first boot.";
+            }
+          ];
+          home-manager = {
+            useGlobalPkgs = true;
+            useUserPackages = true;
+            users.${cfg.user}.imports = [ userProfile ];
+          };
+        };
+
+        home = {
+          # The installer owns the NixOS state version. This one governs
+          # Home Manager defaults for a new profile and stays fixed on updates.
+          home.stateVersion = lib.mkDefault "26.11";
+          xdg.enable = true;
+        };
+      };
+
+    maintenance.nixos = { config, ... }:
+      let inherit (cfg) generations; in {
+        # Bound the boot menu and prune only the system profile before weekly GC.
+        # Plain nix-collect-garbage then removes only unreachable store paths.
+        boot.loader.grub.configurationLimit = generations;
+        nix = {
+          gc = { automatic = true; dates = "weekly"; persistent = true; randomizedDelaySec = "30min"; };
+          optimise.automatic = true; # NixOS already sets idle priority and ConditionACPower
+        };
+        systemd.services.nix-gc = {
+          preStart = ''
+            ${config.nix.package}/bin/nix-env --profile /nix/var/nix/profiles/system \
+              --delete-generations +${toString generations}
+          '';
+          serviceConfig = { Nice = 19; IOSchedulingClass = "idle"; };
+        };
+      };
+
+    laptop.nixos = { config, ... }: {
+      services.power-profiles-daemon.enable = true;
+      environment.etc."aurora/power-modes.conf".text = "low_power_mode = battery\n";
+      # Same compressed swap policy as Aurora's desktop images on a swapless Mac.
+      zramSwap = lib.mkIf (config.swapDevices == [ ]) {
+        enable = true;
+        memoryPercent = 100;
+        memoryMax = 8 * 1024 * 1024 * 1024;
+      };
+      # Mirror Aurora's graphical profiles. Leave Niri and the desktop daemons
+      # in session.slice, outside the application pressure policy.
+      systemd.user.slices.app.sliceConfig = {
+        ManagedOOMMemoryPressure = "kill";
+        ManagedOOMSwap = "kill";
+      };
+    };
+
+    applications = {
+      nixos = { pkgs, ... }: {
+        programs.firefox.enable = true;
+        services.blueman.enable = true;
+        services.gvfs.enable = true;
+        services.gnome.sushi.enable = true;
+        fonts.packages = with pkgs; [ inter jetbrains-mono noto-fonts-color-emoji ];
+      };
+
+      home = { pkgs, ... }: {
+        home.packages = with pkgs; [
+          file-roller papers loupe gnome-text-editor nautilus
+          playerctl brightnessctl pavucontrol libnotify wl-clipboard
+        ];
+        programs.btop.enable = true;
+        home.sessionVariables = {
+          NIXOS_OZONE_WL = "1";
+          TERMINAL = "foot";
+        };
+        xdg.mimeApps.enable = true;
+        xdg.mimeApps.defaultApplications = {
+          "inode/directory" = "org.gnome.Nautilus.desktop";
+          "application/pdf" = "org.gnome.Papers.desktop";
+          "text/plain" = "org.gnome.TextEditor.desktop";
+          "text/markdown" = "org.gnome.TextEditor.desktop";
+          "x-scheme-handler/steam" = "steam.desktop";
+        } // lib.genAttrs [ "text/html" "x-scheme-handler/http" "x-scheme-handler/https" ]
+          (_: "firefox.desktop")
+          // lib.genAttrs [ "image/png" "image/jpeg" "image/webp" "image/avif" "image/gif" "image/svg+xml" ]
+            (_: "org.gnome.Loupe.desktop")
+          // lib.genAttrs [ "application/zip" "application/x-tar" "application/x-7z-compressed"
+                           "application/x-compressed-tar" "application/x-xz-compressed-tar" ]
+            (_: "org.gnome.FileRoller.desktop");
+      };
+    };
+
+    # NixOS owns the display manager, compositor and portal integration.
+    # Home Manager owns the layout, shortcuts and the second gaming layout.
+    niri = {
+      nixos = { config, pkgs, ... }: {
+        programs.niri.enable = true;
+        services.greetd = {
+          enable = true;
+          useTextGreeter = true;
+          settings.default_session.command =
+            "${pkgs.tuigreet}/bin/tuigreet --time --remember --cmd ${config.programs.niri.package}/bin/niri-session";
+        };
+      };
+
+      home = { config, osConfig, pkgs, ... }:
+        let
+          niri = osConfig.programs.niri.package;
+          themeCommand = command config "theme";
+          locker = command config "lock";
+
+          # Match Niri app IDs, and only act on the focused window for unknown IDs.
+          appAction = pkgs.writeShellScript "mac-app-action" ''
+            set -eu -o pipefail
+            ${niri}/bin/niri msg -j windows | ${pkgs.jq}/bin/jq -r '
+              map(select(.is_focused))[0] as $w
+              | .[] | select(.is_focused or
+                 (($w.app_id // "") != "" and .app_id == $w.app_id))
+              | .id' | while read -r id; do
+                case "$1" in
+                  close) ${niri}/bin/niri msg action close-window --id "$id" ;;
+                  hide)  ${niri}/bin/niri msg action move-window-to-workspace \
+                            --window-id "$id" --focus=false Hidden ;;
+                esac
+              done
+          '';
+
+          # Keep one most recently focused window per application. Terminal utilities
+          # have distinct IDs, so closing the network panel cannot close your shells.
+          appPicker = pkgs.writeShellScript "mac-apps" ''
+            set -eu -o pipefail
+            rows=$(niri msg -j windows | ${pkgs.jq}/bin/jq -r '
+              sort_by(.is_focused, .focus_timestamp.secs, .focus_timestamp.nanos)
+              | reverse | group_by(if (.app_id // "") == "" then .id else .app_id end)
+              | map(.[0]) | sort_by(.is_focused, .focus_timestamp.secs, .focus_timestamp.nanos)
+              | reverse | .[] | [.id, ((.app_id // "Window") + "   " + (.title // ""))]
+              | @tsv')
+            [ -n "$rows" ] || exit 0
+            count=$(printf '%s\n' "$rows" | wc -l)
+            index=0
+            if (( count > 1 )); then
+              if [ "$1" = back ]; then index=$((count-1)); else index=1; fi
+            fi
+            pick=$(printf '%s\n' "$rows" | fuzzel --dmenu --only-match --prompt="Apps  " \
+              --with-nth=2 --select-index="$index") || exit 0
+            exec niri msg action focus-window --id "''${pick%%$'\t'*}"
+          '';
+          niriColors = p: pkgs.writeText "colors.kdl" ''
+            layout {
+                background-color "#${p.background}"
+                focus-ring {
+                    active-color "#${p.accent}"
+                    inactive-color "#${p.border}"
+                }
+            }
+            overview { backdrop-color "#${p.panel}"; }
+          '';
+          # Common layout and window rules, two sets of bindings. The gaming variant
+          # keeps search as the escape route, screen lock and the hardware controls.
+          layout = pkgs.writeText "mac-layout.kdl" ''
+            input {
+                keyboard {
+                    repeat-delay 280
+                    repeat-rate 35
+                }
+                touchpad {
+                    tap
+                    dwt
+                    natural-scroll
+                    click-method "clickfinger"
+                }
+            }
+            // Auto-scale HiDPI displays. No resolution, output name or refresh cap.
+            layout {
+                gaps 8
+                center-focused-column "on-overflow"
+                always-center-single-column
+                default-column-width { proportion 0.5; }
+                preset-column-widths {
+                    proportion 0.5
+                    proportion 0.66667
+                    proportion 1.0
+                }
+                focus-ring { width 2; }
+            }
+            include "${niriColors fallback}"
+            include optional=true "~/${active}/niri.kdl"
+            blur { off; }
+            animations { slowdown 0.7; }
+            hotkey-overlay { skip-at-startup; }
+            screenshot-path "~/Pictures/Screenshots/Screenshot %Y-%m-%d at %H.%M.%S.png"
+            xwayland-satellite { path "${pkgs.xwayland-satellite}/bin/xwayland-satellite"; }
+
+            workspace "Main"
+            workspace "Hidden"
+            window-rule {
+                match app-id="(?i)^(firefox|steam)$"
+                default-column-width { proportion 1.0; }
+            }
+            window-rule {
+                match app-id="(?i)^(org[.]pulseaudio[.]pavucontrol|pavucontrol|blueman-manager)$"
+                match app-id="(?i)firefox" title="^Picture-in-Picture$"
+                open-floating true
+            }
+
+          '';
+
+          desktopKeys = ''
+                Mod+Tab repeat=false { spawn "${appPicker}" "next"; }
+                Mod+Shift+Tab repeat=false { spawn "${appPicker}" "back"; }
+                Mod+Ctrl+T repeat=false hotkey-overlay-title="Toggle Auto / Dark" { spawn "${themeCommand}" "toggle"; }
+                Mod+Return hotkey-overlay-title="Terminal" { spawn "foot"; }
+                Mod+Shift+H hotkey-overlay-title="Home folder" { spawn "nautilus" "--new-window"; }
+
+                Mod+Q repeat=false hotkey-overlay-title="Close this app's windows" { spawn "${appAction}" "close"; }
+                Alt+F4 repeat=false { close-window; }
+                Mod+H repeat=false hotkey-overlay-title="Hide app" { spawn "${appAction}" "hide"; }
+                Mod+M repeat=false hotkey-overlay-title="Move window to Hidden" { move-window-to-workspace "Hidden" focus=false; }
+                Mod+Shift+M hotkey-overlay-title="Show Hidden" { focus-workspace "Hidden"; }
+                Mod+Alt+M hotkey-overlay-title="Return window to Main" { move-window-to-workspace "Main"; }
+                Mod+Ctrl+F repeat=false { fullscreen-window; }
+                Mod+Shift+Q repeat=false { quit; }
+
+                Ctrl+Up repeat=false { toggle-overview; }
+                XF86LaunchA repeat=false { toggle-overview; }
+                XF86Search repeat=false { spawn "fuzzel"; }
+                Mod+Ctrl+Page_Up hotkey-overlay-title="Previous space (Ctrl+Left in apps)" { focus-workspace-up; }
+                Mod+Ctrl+Page_Down hotkey-overlay-title="Next space (Ctrl+Right in apps)" { focus-workspace-down; }
+                Ctrl+Alt+Left { focus-workspace-up; }
+                Ctrl+Alt+Right { focus-workspace-down; }
+                Mod+Alt+Up { move-column-to-workspace-up; }
+                Mod+Alt+Down { move-column-to-workspace-down; }
+                Mod+Ctrl+Left { focus-column-left; }
+                Mod+Ctrl+Right { focus-column-right; }
+                Mod+Ctrl+Up { focus-window-up; }
+                Mod+Ctrl+Down { focus-window-down; }
+                Mod+Ctrl+Shift+Left { move-column-left; }
+                Mod+Ctrl+Shift+Right { move-column-right; }
+                Mod+Ctrl+Shift+Up { move-window-up; }
+                Mod+Ctrl+Shift+Down { move-window-down; }
+                Mod+Ctrl+BracketLeft { consume-or-expel-window-left; }
+                Mod+Ctrl+BracketRight { consume-or-expel-window-right; }
+                Mod+Ctrl+R { switch-preset-column-width; }
+                Mod+Ctrl+M { maximize-column; }
+                Mod+Ctrl+V { toggle-window-floating; }
+                Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
+
+                Mod+Shift+3 repeat=false { screenshot-screen show-pointer=false; }
+                Mod+Shift+4 repeat=false { screenshot; }
+                Mod+Shift+5 repeat=false { screenshot-window; }
+                Mod+Ctrl+Shift+3 repeat=false { screenshot-screen write-to-disk=false show-pointer=false; }
+                Mod+Ctrl+Shift+5 repeat=false { screenshot-window write-to-disk=false; }
+          '';
+
+          osd = "${pkgs.swayosd}/bin/swayosd-client";
+          niriConfig = inGame: ''
+            include "${layout}"
+            ${lib.optionalString inGame "recent-windows { off; }"}
+            binds {
+                ${lib.optionalString (!inGame) desktopKeys}
+                Mod+Space allow-inhibiting=false repeat=false hotkey-overlay-title="Search apps and actions" { spawn "fuzzel"; }
+                Mod+Ctrl+Q allow-inhibiting=false repeat=false hotkey-overlay-title="Lock" { spawn "${locker}"; }
+                XF86AudioRaiseVolume allow-when-locked=true { spawn "${osd}" "--output-volume" "raise"; }
+                XF86AudioLowerVolume allow-when-locked=true { spawn "${osd}" "--output-volume" "lower"; }
+                XF86AudioMute allow-when-locked=true { spawn "${osd}" "--output-volume" "mute-toggle"; }
+                XF86AudioMicMute { spawn "${osd}" "--input-volume" "mute-toggle"; }
+                XF86AudioPlay allow-when-locked=true { spawn "playerctl" "play-pause"; }
+                XF86AudioNext allow-when-locked=true { spawn "playerctl" "next"; }
+                XF86AudioPrev allow-when-locked=true { spawn "playerctl" "previous"; }
+                XF86MonBrightnessUp allow-when-locked=true { spawn "${osd}" "--brightness" "raise"; }
+                XF86MonBrightnessDown allow-when-locked=true { spawn "${osd}" "--brightness" "lower"; }
+            }
+          '';
+        in {
+          wayland.windowManager.niri = {
+            enable = true;
+            package = null;
+            systemd.enable = false;
+            portalPackage = null;
+            xwaylandSatellitePackage = pkgs.xwayland-satellite;
+            # The checks below cover both layouts with both palette includes.
+            checkConfig = false;
+            extraConfig = niriConfig false;
+          };
+          services.polkit-gnome.enable = true;
+          xdg.configFile."niri/gaming.kdl".text = niriConfig true;
+          macbook.themeFiles = forModes (_: p: { "niri.kdl" = niriColors p; });
+          home.checks = map (mode: pkgs.runCommand "check-niri-${mode}" { } ''
+            export HOME="$TMPDIR" XDG_RUNTIME_DIR="$TMPDIR/runtime"
+            mkdir -m700 "$XDG_RUNTIME_DIR"
+            mkdir -p "$HOME/${active}"
+            ln -s ${config.macbook.themeFiles.${mode}."niri.kdl"} "$HOME/${active}/niri.kdl"
+            ${niri}/bin/niri validate --config ${config.xdg.configFile."niri/config.kdl".source}
+            ${niri}/bin/niri validate --config ${config.xdg.configFile."niri/gaming.kdl".source}
+            touch "$out"
+          '') modes;
+        };
+    };
+
+    # Keep the privileged device reader separate from the per-user client.
+    shortcuts =
+      let remapper = pkgs: "${pkgs.xremap}/bin/xremap --no-window-logging --allow-launch=false";
+      in {
+        nixos = { pkgs, ... }:
+          let
+            # Xremap reads evdev before Niri. Translate only exact chords so other
+            # modifiers (for example Ctrl+Cmd+Q) still reach the compositor unchanged.
+            # The default map follows physical Apple US key positions. Keep the layout
+            # selected at first boot for normal typing. Adapt punctuation here if needed.
+            terminals = [
+              "mac-wifi" "mac-monitor"
+              "/(?i)^(foot(client)?|kitty|alacritty|com[.]mitchellh[.]ghostty|org[.]wezfurlong[.]wezterm|org[.]gnome[.](console|terminal|ptyxis))$/"
+            ];
+            games = [ "/(?i)^(steam_app_|gamescope|wine(64)?-preloader)|[.]exe$/" ];
+            commonKeys = lib.splitString " "
+              "a b c d e f g i j k l n o p r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 minus equal comma slash";
+            shiftedKeys = lib.splitString " " "a b c d e f g i j k l n o p r s t u v w z equal";
+            translate = modifiers: keys: lib.listToAttrs (map (key:
+              lib.nameValuePair "Super-${modifiers}${key}" "Ctrl-${modifiers}${key}"
+            ) keys);
+
+            keyMap = pkgs.writeText "mac-keys.yml" (builtins.toJSON {
+              keymap = [
+                {
+                  # Use a second chord to avoid intercepting Option+Left/Right,
+                  # which xremap emits as Ctrl+Left/Right for word navigation.
+                  name = "Spaces";
+                  application = { only = [ "/.+/" ]; not = games; };
+                  exact_match = true;
+                  remap = {
+                    Ctrl-left = "Super-Ctrl-pageup";
+                    Ctrl-right = "Super-Ctrl-pagedown";
+                  };
+                }
+                {
+                  name = "Terminal";
+                  application.only = terminals;
+                  exact_match = true;
+                  remap = {
+                    Super-c = "Ctrl-Shift-c";
+                    Super-v = "Ctrl-Shift-v";
+                    Super-f = "Ctrl-Shift-r";
+                    Super-n = "Ctrl-Shift-n";
+                    Super-t = "Ctrl-Shift-n";
+                    Super-w = "Alt-f4";
+                    Super-k = "Ctrl-l";
+                    Super-left = "Ctrl-a";
+                    Super-right = "Ctrl-e";
+                    Super-up = "Ctrl-Shift-home";
+                    Super-down = "Ctrl-Shift-end";
+                    Super-backspace = "Ctrl-u";
+                    Alt-left = "Alt-b";
+                    Alt-right = "Alt-f";
+                    Alt-backspace = "Ctrl-w";
+                    Super-minus = "Ctrl-minus";
+                    Super-equal = "Ctrl-equal";
+                    Super-0 = "Ctrl-0";
+                  };
+                }
+                {
+                  name = "Files";
+                  application.only = [ "org.gnome.Nautilus" "nautilus" ];
+                  exact_match = true;
+                  remap = {
+                    Super-up = "Alt-up";
+                    Super-down = "Enter";
+                    Super-backspace = "Delete";
+                    Super-Shift-dot = "Ctrl-h";
+                    Super-Shift-g = "Ctrl-l";
+                    Super-i = "Alt-enter";
+                  };
+                }
+                {
+                  name = "Firefox private window";
+                  application.only = [ "/(?i)firefox/" ];
+                  exact_match = true;
+                  remap.Super-Shift-n = "Ctrl-Shift-p";
+                }
+                {
+                  name = "Browser";
+                  application.only = [ "/(?i)(firefox|chromium|google-chrome|brave-browser)/" ];
+                  exact_match = true;
+                  remap = {
+                    Super-Alt-i = "Ctrl-Shift-i";
+                    Super-Alt-u = "Ctrl-u";
+                    Super-Alt-left = "Ctrl-pageup";
+                    Super-Alt-right = "Ctrl-pagedown";
+                  };
+                }
+                {
+                  name = "Applications";
+                  # An empty identity (bridge off) disables these translations.
+                  # Add any custom terminal --app-id to terminals above before use.
+                  application = { only = [ "/.+/" ]; not = terminals ++ games; };
+                  exact_match = true;
+                  remap = translate "" commonKeys // translate "Shift-" shiftedKeys // {
+                    Super-Alt-Shift-v = "Ctrl-Shift-v";
+                    Super-left = "Home";
+                    Super-right = "End";
+                    Super-up = "Ctrl-home";
+                    Super-down = "Ctrl-end";
+                    Super-Shift-left = "Shift-home";
+                    Super-Shift-right = "Shift-end";
+                    Super-Shift-up = "Ctrl-Shift-home";
+                    Super-Shift-down = "Ctrl-Shift-end";
+                    Alt-left = "Ctrl-left";
+                    Alt-right = "Ctrl-right";
+                    Alt-Shift-left = "Ctrl-Shift-left";
+                    Alt-Shift-right = "Ctrl-Shift-right";
+                    Alt-backspace = "Ctrl-backspace";
+                    Alt-delete = "Ctrl-delete";
+                    Super-backspace = [ "Shift-home" "Backspace" ];
+                    Super-leftbrace = "Alt-left";
+                    Super-rightbrace = "Alt-right";
+                    Super-Shift-leftbrace = "Ctrl-pageup";
+                    Super-Shift-rightbrace = "Ctrl-pagedown";
+                  };
+                }
+              ];
+            });
+            checkedKeys = pkgs.runCommand "mac-keys.yml" { } ''
+              ${pkgs.xremap}/bin/xremap --validate-config ${keyMap}
+              cp ${keyMap} "$out"
+            '';
+            prepareSockets = pkgs.writeShellScript "mac-keys-directories" ''
+              set -eu
+              uid=$(${pkgs.coreutils}/bin/id -u ${lib.escapeShellArg cfg.user})
+              ${pkgs.coreutils}/bin/install -d -m 0755 -o root -g root /run/xremap
+              ${pkgs.coreutils}/bin/install -d -m 2770 -o "$uid" -g mac-keys "/run/xremap/$uid"
+            '';
+          in {
+            hardware.uinput.enable = true;
+            users.groups.mac-keys = { };
+            users.users.mac-keys = {
+              isSystemUser = true;
+              group = "mac-keys";
+              extraGroups = [ "input" "uinput" ];
+            };
+
+            systemd.services.mac-keys = {
+              description = "Apple keyboard shortcuts for the active desktop";
+              wantedBy = [ "multi-user.target" ];
+              after = [ "systemd-logind.service" "systemd-udev-trigger.service" ];
+              before = [ "greetd.service" ];
+              # The user bridge is intentionally absent at login and in gaming mode.
+              environment.RUST_LOG = "error,xremap::client::socket_client=off";
+              serviceConfig = {
+                User = "mac-keys";
+                Group = "mac-keys";
+                ExecStartPre = "+${prepareSockets}";
+                ExecStart = "${remapper pkgs} --desktop=socket --watch=device ${checkedKeys}";
+                Restart = "on-failure";
+                RestartSec = 2;
+                NoNewPrivileges = true;
+                ProtectHome = true;
+                ProtectSystem = "strict";
+                PrivateTmp = true;
+              };
+            };
+          };
+        home = { pkgs, ... }: {
+          systemd.user.services.mac-keys-bridge = sessionService "Match shortcuts to the focused Niri app"
+            "${remapper pkgs} --bridge --desktop=niri";
+        };
+      };
+
+    gaming = {
+      nixos = {
+        programs.steam.enable = true;
+        programs.gamemode.enable = true;
+      };
+      home = { config, pkgs, ... }:
+        let
+          # The xremap rules require a nonempty app identity from the user
+          # bridge. Stopping it bypasses translations for this login only. A separate
+          # validated Niri config also releases the compositor's desktop shortcuts.
+          gaming = pkgs.writeShellScriptBin "mac-gaming" ''
+            set -eu
+            exec 9>"$XDG_RUNTIME_DIR/mac-gaming.lock"
+            ${pkgs.util-linux}/bin/flock -n 9 || exit 0
+            if systemctl --user is-active --quiet mac-keys-bridge.service; then
+              systemctl --user stop mac-keys-bridge.service
+              if ! niri msg action load-config-file --path "${config.xdg.configHome}/niri/gaming.kdl"; then
+                systemctl --user start mac-keys-bridge.service
+                exit 1
+              fi
+              notify-send 'Gaming keys on' 'Press Cmd + Space and select Toggle Gaming Keys to switch back.'
+            else
+              niri msg action load-config-file --path "${config.xdg.configHome}/niri/config.kdl"
+              systemctl --user start mac-keys-bridge.service
+              notify-send 'Desktop shortcuts restored'
+            fi
+          '';
+        in {
+          home.packages = [ gaming ];
+          xdg.desktopEntries.mac-gaming = action "Toggle Gaming Keys" "input-gaming"
+            "${gaming}/bin/mac-gaming" [ "game mode" "gaming mode" "restore desktop shortcuts" ];
+        };
+    };
+    launcher.home = { config, osConfig, pkgs, ... }:
+      let
+        niri = osConfig.programs.niri.package;
+        themeCommand = command config "theme";
+        gaming = command config "gaming";
+        locker = command config "lock";
+        # Generate the list offline once at build time. No picker daemon or downloads.
+        emojiList = pkgs.runCommand "mac-emoji" { } ''
+          ${pkgs.gawk}/bin/awk -F '# ' '/; fully-qualified/ {
+            sub(/ E[0-9.]+ /, "  ", $2); print $2
+          }' ${pkgs.unicode-emoji.emoji-test}/share/unicode/emoji/emoji-test.txt > "$out"
+          test -s "$out"
+        '';
+
+        history = pkgs.writeShellScript "mac-history" ''
+          umask 077
+          case "''${CLIPBOARD_STATE:-}" in sensitive|nil|clear) exit 0 ;; esac
+          exec ${pkgs.cliphist}/bin/cliphist -db-path "$XDG_RUNTIME_DIR/mac-clipboard/db" \
+            -max-items ${toString clipboardItems} -max-store-size 256KiB "$@"
+        '';
+
+        tools = pkgs.writeShellScript "mac-tools" ''
+          set -eu -o pipefail
+          case "$1" in
+            emoji)
+              item=$(fuzzel --dmenu --only-match --prompt="Emoji  " < ${emojiList}) || exit 0
+              printf %s "''${item%% *}" | wl-copy
+              ;;
+            calc)
+              expr=$(fuzzel --dmenu --prompt-only="Calculate  " </dev/null) || exit 0
+              [ -n "$expr" ] || exit 0
+              if result=$(timeout 6 ${pkgs.libqalculate}/bin/qalc -t " $expr" </dev/null) && [ -n "$result" ]; then
+                printf %s "$result" | wl-copy
+                notify-send -- 'Result copied' "$result"
+              else
+                notify-send 'Unable to calculate that expression'
+              fi
+              ;;
+            history)
+              [ -s "$XDG_RUNTIME_DIR/mac-clipboard/db" ] || { notify-send 'Clipboard history is empty'; exit 0; }
+              row=$(${history} list | fuzzel --dmenu --only-match --with-nth=2 --prompt="Clipboard  ") || exit 0
+              printf '%s\n' "$row" | ${history} decode | wl-copy
+              ;;
+            clear)
+              ${history} wipe
+              notify-send 'Clipboard history cleared'
+              ;;
+            quiet)
+              makoctl mode -t quiet >/dev/null
+              if ! makoctl mode | grep -qx quiet; then notify-send 'Do Not Disturb off'; fi
+              ;;
+            night)
+              if systemctl --user is-active --quiet mac-night.service; then
+                systemctl --user stop mac-night.service
+              else
+                systemctl --user start mac-night.service
+              fi
+              ;;
+            suspend|reboot|poweroff)
+              if [ "$1" != suspend ]; then
+                answer=$(printf 'Cancel\nConfirm %s\n' "$1" | fuzzel --dmenu --only-match --lines=2 \
+                  --prompt="Save your work first  ") || exit 0
+                [ "$answer" = "Confirm $1" ] || exit 0
+              fi
+              exec systemctl "$1"
+              ;;
+          esac
+        '';
+
+        # A searchable control menu with no resident launcher.
+        menu = pkgs.writeShellScriptBin "mac-controls" ''
+          quiet=off; night=off; game=on
+          makoctl mode | grep -qx quiet && quiet=on
+          systemctl --user is-active --quiet mac-night.service && night=on
+          systemctl --user is-active --quiet mac-keys-bridge.service && game=off
+          choice=$(printf '%s\n' 'Applications' "Toggle Auto / Dark · $(${themeCommand} status)" \
+            'Set Auto Mode' 'Set Light Mode' 'Set Dark Mode' 'Files' 'Terminal' 'Steam' \
+            "Gaming keys ($game)" "Do Not Disturb ($quiet)" "Night tint ($night)" \
+            'Calculator' 'Emoji' ${lib.optionalString (clipboardItems > 0) "'Clipboard history' 'Clear history'"} \
+            'Wi-Fi' 'Bluetooth' 'Sound' 'Balanced power' 'Low power' \
+            'Shortcuts' 'Lock screen' 'Sleep' 'Log out' 'Restart' 'Shut down' |
+            fuzzel --dmenu --only-match --prompt="Controls  " --lines=12) || exit 0
+          case "$choice" in
+            Applications) exec fuzzel ;;
+            'Toggle Auto / Dark'*) exec ${themeCommand} toggle ;;
+            'Set Auto Mode')  exec ${themeCommand} auto ;;
+            'Set Light Mode') exec ${themeCommand} light ;;
+            'Set Dark Mode')  exec ${themeCommand} dark ;;
+            Files)        exec nautilus --new-window ;;
+            Terminal)     exec foot ;;
+            Steam)        exec steam ;;
+            Wi-Fi)        exec foot --app-id=mac-wifi -e nmtui ;;
+            'Gaming keys'*) exec ${gaming} ;;
+            'Do Not Disturb'*) exec ${tools} quiet ;;
+            'Night tint'*) exec ${tools} night ;;
+            Calculator)   exec ${tools} calc ;;
+            Emoji)        exec ${tools} emoji ;;
+            'Clipboard history') exec ${tools} history ;;
+            'Clear history') exec ${tools} clear ;;
+            Bluetooth)    exec blueman-manager ;;
+            Sound)        exec pavucontrol ;;
+            'Balanced power') exec powerprofilesctl set balanced ;;
+            'Low power')  exec powerprofilesctl set power-saver ;;
+            Shortcuts)    exec niri msg action show-hotkey-overlay ;;
+            'Lock screen') exec ${locker} ;;
+            'Log out')    exec niri msg action quit ;;
+            Sleep)        exec ${tools} suspend ;;
+            Restart)      exec ${tools} reboot ;;
+            'Shut down')  exec ${tools} poweroff ;;
+          esac
+        '';
+      in {
+        home.packages = [ menu ];
+        programs.fuzzel = {
+          enable = true;
+          settings = {
+            main = {
+              font = "Inter:size=12";
+              fields = "filename,name,generic,keywords";
+              terminal = "foot -e";
+              prompt = ''"Search  "'';
+              width = 40;
+              lines = 8;
+              horizontal-pad = 20;
+              vertical-pad = 14;
+              inner-pad = 7;
+              include = "~/${active}/fuzzel.ini";
+            };
+            border = { width = 1; radius = 12; };
+            key-bindings = {
+              clipboard-paste = "Control+v Control+Shift+v Mod4+v XF86Paste";
+              cursor-home = "Home Control+a Mod4+Left";
+              cursor-end = "End Control+e Mod4+Right";
+              cursor-left-word = "Control+Left Mod1+b Mod1+Left";
+              cursor-right-word = "Control+Right Mod1+f Mod1+Right";
+              delete-line-backward = "Control+u Mod4+BackSpace";
+            };
+          };
+        };
+        macbook.themeFiles = forModes (_: p: {
+          "fuzzel.ini" = (pkgs.formats.ini { }).generate "fuzzel-colors.ini" {
+            main.icon-theme = p.icons;
+            colors = {
+              background = "${p.surface}ff";
+              text = "${p.text}ff";
+              match = "${p.accent}ff";
+              prompt = "${p.accent}ff";
+              selection = "${p.selection}ff";
+              selection-text = "${p.text}ff";
+              selection-match = "${p.accent}ff";
+              border = "${p.border}ff";
+            };
+          };
+        });
+        xdg.desktopEntries = {
+          mac-calculator = action "Calculator" "accessories-calculator" "${tools} calc" [ "math" "qalc" ];
+          mac-emoji = action "Emoji Picker" "face-smile-symbolic" "${tools} emoji" [ "symbols" ];
+          mac-quiet = action "Toggle Do Not Disturb" "notifications-disabled-symbolic" "${tools} quiet"
+            [ "DND" "focus" "notifications" ];
+          mac-night = action "Toggle Night Tint" "night-light-symbolic" "${tools} night" [ "Night Shift" "night light" ];
+          mac-controls = action "System Controls" "preferences-system" "${menu}/bin/mac-controls"
+            [ "control center" "power" "Wi-Fi" "sleep" "restart" "shut down" ];
+          mac-shortcuts = action "Keyboard Shortcuts" "input-keyboard"
+            "${niri}/bin/niri msg action show-hotkey-overlay" [ "help" "keybindings" ];
+          mac-monitor = action "Process Monitor" "utilities-system-monitor"
+            "${pkgs.foot}/bin/foot --app-id=mac-monitor -e ${pkgs.btop}/bin/btop" [ "Activity Monitor" "btop" ];
+        } // lib.optionalAttrs (clipboardItems > 0) {
+          mac-history = action "Clipboard History" "edit-paste" "${tools} history" [ "paste" "cliphist" ];
+        };
+        systemd.user.services.mac-clipboard = lib.mkIf (clipboardItems > 0)
+          (lib.recursiveUpdate
+            (sessionService "Session-only text clipboard"
+              "${pkgs.wl-clipboard}/bin/wl-paste --type text --watch ${history} store")
+            { Service = { RuntimeDirectory = "mac-clipboard"; RuntimeDirectoryMode = "0700"; }; });
+      };
+
+    terminal.home = { pkgs, ... }:
+      let
+        colors = p: background: {
+          inherit background;
+          foreground = p.text;
+          selection-foreground = p.text;
+          selection-background = p.selection;
+        };
+      in {
+        programs.foot = {
+          enable = true;
+          settings = {
+            main = {
+              font = "JetBrains Mono:size=11";
+              pad = "12x10";
+              include = "~/${active}/foot.ini";
+            };
+            colors-dark = colors theme.dark theme.dark.background;
+            colors-light = colors theme.light theme.light.surface;
+            key-bindings = {
+              scrollback-home = "Control+Shift+Home";
+              scrollback-end = "Control+Shift+End";
+            };
+          };
+        };
+        macbook.themeFiles = forModes (mode: _: {
+          "foot.ini" = pkgs.writeText "foot-${mode}.ini" "initial-color-theme=${mode}\n";
+        });
+      };
+
+    panel.home = { config, pkgs, ... }:
+      let
+        themeCommand = command config "theme";
+        menu = command config "controls";
+        osd = "${pkgs.swayosd}/bin/swayosd-client";
+        # Without a forced -s path, Waybar follows the desktop portal and swaps
+        # style-light.css and style-dark.css in place on a color-scheme change.
+        barStyle = p: ''
+          * { font-family: Inter, sans-serif; font-size: 13px; font-weight: 500; }
+          window#waybar { color: #${p.text}; background: #${p.panel}; }
+          #custom-controls { margin: 0 4px 0 16px; font-weight: 700; color: #${p.accent}; }
+          #custom-theme { color: #${p.accent}; font-size: 18px; padding: 0 7px; }
+          #custom-theme:hover { background: #${p.selection}; border-radius: 6px; }
+          #workspaces button { color: #${p.muted}; padding: 0 9px; border: 0; border-radius: 6px; margin: 4px 1px; }
+          #workspaces button.active { color: #${p.background}; background: #${p.accent}; }
+          #battery.warning, #battery.low { color: #${p.warning}; }
+          #workspaces button.urgent, #battery.critical { color: #${p.critical}; }
+          #battery.charging { color: #${p.accent}; }
+          #clock { margin: 0 14px 0 5px; color: #${p.text}; font-weight: 600; }
+          tooltip { color: #${p.text}; background: #${p.surface}; border: 1px solid #${p.border}; }
+          tooltip label { color: #${p.text}; }
+        '';
+      in {
+        programs.waybar = {
+          enable = true;
+          systemd.enable = true;
+          style = barStyle fallback;
+          settings = [ {
+            layer = "top";
+            position = "top";
+            height = 32;
+            spacing = 10;
+            modules-left = [ "custom/controls" "niri/workspaces" ];
+            modules-right = [ "tray" "custom/theme" "network" "pulseaudio" "battery" "clock" ];
+            "custom/theme" = {
+              exec = "${themeCommand} bar";
+              return-type = "json";
+              interval = "once";
+              signal = 8;
+              exec-on-event = false;
+              on-click = "${themeCommand} toggle";
+              on-click-right = menu;
+            };
+            "custom/controls" = {
+              format = "Menu";
+              tooltip = false;
+              on-click = menu;
+              on-click-right = "fuzzel";
+            };
+            "niri/workspaces" = { format = "{value}"; };
+            tray = { spacing = 8; icon-size = 16; };
+            network = {
+              format-wifi = "{essid}";
+              format-ethernet = "Wired";
+              format-disconnected = "Offline";
+              max-length = 18;
+              on-click = "foot --app-id=mac-wifi -e nmtui";
+            };
+            pulseaudio = {
+              format = "Vol  {volume}%";
+              format-muted = "Muted";
+              on-click = "pavucontrol";
+              on-click-right = "${osd} --output-volume mute-toggle";
+              scroll-step = 5;
+              max-volume = 100;
+            };
+            battery = {
+              states = { warning = 20; low = 10; critical = 5; };
+              events = {
+                on-discharging-warning = "notify-send 'Battery at 20%' 'Consider connecting power.'";
+                on-discharging-low = "notify-send -u critical 'Battery at 10%' 'Connect power soon.'";
+                on-discharging-critical = "notify-send -u critical 'Battery at 5%' 'Save your work and plug in now.'";
+              };
+              format = "Bat  {capacity}%";
+              format-charging = "AC  {capacity}%";
+              format-plugged = "AC  {capacity}%";
+              on-click = menu;
+            };
+            clock = {
+              format = "{:%a  %b %d   %H:%M}";
+              tooltip-format = "<tt>{calendar}</tt>";
+            };
+          } ];
+        };
+        xdg.configFile = {
+          "waybar/style-light.css".text = barStyle theme.light;
+          "waybar/style-dark.css".text = barStyle theme.dark;
+        };
+        systemd.user.services.waybar.Unit = {
+          Wants = [ "xdg-desktop-portal.service" ];
+          X-Reload-Triggers = map (mode: toString config.xdg.configFile."waybar/style-${mode}.css".source) modes;
+        };
+      };
+
+    feedback.home = { config, pkgs, ... }:
+      let
+        notifications = p: pkgs.writeText "mako.conf" ''
+          font=Inter 11
+          default-timeout=5000
+          background-color=#${p.surface}
+          text-color=#${p.text}
+          border-color=#${p.accent}
+          border-radius=9
+          border-size=1
+          padding=14
+          [urgency=critical]
+          border-color=#${p.critical}
+          default-timeout=0
+          [mode=quiet]
+          invisible=1
+          [mode=quiet urgency=critical]
+          invisible=0
+        '';
+
+        osdStyle = p: pkgs.writeText "osd.css" ''
+          window#osd { background: #${p.surface}; border: 1px solid #${p.border}; border-radius: 18px; }
+          window#osd #container { margin: 16px; }
+          window#osd image, window#osd label { color: #${p.text}; }
+          window#osd trough, window#osd progress {
+            border: none; min-height: 6px; border-radius: 8px; background: #${p.selection};
+          }
+          window#osd progress { background: #${p.accent}; }
+        '';
+      in {
+        services.mako = {
+          enable = true;
+          settings.include = "~/${active}/mako.conf";
+        };
+        macbook.themeFiles = forModes (_: p: {
+          "mako.conf" = notifications p;
+          "osd.css" = osdStyle p;
+        });
+        xdg.configFile."swayosd/config.toml".source = (pkgs.formats.toml { }).generate "swayosd.toml" {
+          server = {
+            max_volume = 100;
+            min_brightness = 5;
+            show_percentage = true;
+            keyboard_backlight = false;
+            duration = 850;
+          };
+          client = { };
+        };
+        services.swayosd = {
+          enable = true;
+          stylePath = "${config.home.homeDirectory}/${active}/osd.css";
+        };
+      };
+
+    lockScreen = {
+      nixos.security.pam.services.swaylock.fprintAuth = cfg.touchID;
+      home = { config, osConfig, pkgs, ... }:
+        let
+          niri = osConfig.programs.niri.package;
+          lockConfig = p: pkgs.writeText "swaylock.conf" ''
+            font=Inter
+            color=${p.background}
+            scaling=fill
+            indicator-radius=64
+            indicator-thickness=5
+            line-uses-inside
+            inside-color=${p.surface}
+            inside-ver-color=${p.surface}
+            inside-wrong-color=${p.surface}
+            inside-clear-color=${p.surface}
+            inside-caps-lock-color=${p.surface}
+            ring-color=${p.border}
+            ring-clear-color=${p.border}
+            ring-ver-color=${p.accent}
+            ring-wrong-color=${p.critical}
+            ring-caps-lock-color=${p.warning}
+            key-hl-color=${p.accent}
+            bs-hl-color=${p.warning}
+            caps-lock-key-hl-color=${p.accent}
+            caps-lock-bs-hl-color=${p.critical}
+            separator-color=${p.surface}
+            text-color=${p.text}
+            text-clear-color=${p.text}
+            text-ver-color=${p.text}
+            text-caps-lock-color=${p.warning}
+            text-wrong-color=${p.critical}
+          '';
+          # Each lock snapshots one palette. Never signal a running locker.
+          themeRoot = "${config.xdg.configHome}/macbook/themes";
+          locker = pkgs.writeShellScriptBin "mac-lock" ''
+            base=${lib.escapeShellArg themeRoot}
+            dir=$(${pkgs.coreutils}/bin/readlink "$HOME/${active}")
+            case "$dir" in
+              "$base/light"|"$base/dark") ;;
+              *) dir="$base/${fallbackMode}" ;;
+            esac
+            exec ${pkgs.swaylock}/bin/swaylock -f -C "$dir/swaylock.conf" -i "$dir/wallpaper.png"
+          '';
+          lock = "${locker}/bin/mac-lock";
+        in {
+          home.packages = [ locker ];
+          programs.swaylock.enable = true;
+          macbook.themeFiles = forModes (_: p: { "swaylock.conf" = lockConfig p; });
+          services.swayidle = {
+            enable = true;
+            events = { inherit lock; before-sleep = lock; };
+            timeouts = [
+              { timeout = 600; command = lock; }
+              {
+                timeout = 660;
+                command = "${niri}/bin/niri msg action power-off-monitors";
+                resumeCommand = "${niri}/bin/niri msg action power-on-monitors";
+              }
+            ];
+          };
+        };
+    };
+
+    appearance = {
+      nixos = {
+        # The NixOS qt5ct option installs both Qt 5 and Qt 6 platform plugins.
+        qt = { enable = true; platformTheme = "qt5ct"; };
+        programs.dconf.enable = true;
+      };
+      home = { config, osConfig, pkgs, ... }:
+        let
+          niri = osConfig.programs.niri.package;
+          themeCommand = "${themeTool}/bin/mac-theme";
+          themeRoot = "${config.xdg.configHome}/macbook/themes";
+          # zone.tab stores the reference point as ±DDMM[SS]±DDDMM[SS]. Use the
+          # solar elevation at this instant, including polar day and polar night.
+          solarPython = pkgs.python3.withPackages (ps: [ ps.astral ]);
+          solarMode = pkgs.writeText "mac-sun.py" ''
+            from datetime import datetime, timezone
+            from pathlib import Path
+            import re
+            from astral import Observer
+            from astral.sun import elevation
+
+            def degrees(value, width):
+                digits = value[1:].ljust(width + 4, "0")
+                d, m, s = int(digits[:width]), int(digits[-4:-2]), int(digits[-2:])
+                return (-1 if value[0] == "-" else 1) * (d + m / 60 + s / 3600)
+
+            def daytime(now):
+                # Two cities with the same clock rules can have different daylight.
+                # Prefer the configured name. Resolve aliases only if it has no entry.
+                localtime = Path("/etc/localtime")
+                paths = [localtime.readlink(), localtime.resolve()] if localtime.is_symlink() else []
+                with open("${pkgs.tzdata}/share/zoneinfo/zone.tab", encoding="utf-8") as zones:
+                    rows = (line.rstrip().split("\t") for line in zones if not line.startswith("#"))
+                    points = {row[2]: row[1] for row in rows if len(row) >= 3}
+                for path in paths:
+                    zone = str(path).split("/zoneinfo/")[-1].removeprefix("posix/").removeprefix("right/")
+                    if zone in points:
+                        lat, lon = re.fullmatch(r"([+-]\d+)([+-]\d+)", points[zone]).groups()
+                        place = Observer(degrees(lat, 2), degrees(lon, 3))
+                        return elevation(place, now, with_refraction=False) >= -0.833
+                return 7 <= now.astimezone().hour < 19
+
+            print("light" if daytime(datetime.now(timezone.utc)) else "dark")
+          '';
+
+          # Store the user's policy separately from the effective palette. The timer
+          # never edits the policy. A shared lock serializes it with manual changes.
+          themeTool = pkgs.writeShellScriptBin "mac-theme" ''
+            set -eu
+            umask 077
+            export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.util-linux pkgs.systemd ]}:"''${PATH:-}"
+            state="$HOME/.local/state/macbook-theme"
+            mkdir -p "$state"
+            exec 9>>"$state/lock"
+            flock -x 9
+            mode=""
+            if [[ -r $state/mode ]]; then mode=$(< "$state/mode"); fi
+            case "$mode" in auto|dark|light) ;; *) mode=${lib.escapeShellArg theme.defaultMode} ;; esac
+            current=$(readlink "$state/current" || true)
+            action=''${1:-toggle}
+            case "$action" in
+              status|bar)
+                case "$mode" in
+                  auto)
+                    icon="◐"
+                    case "$current" in */light) label="Auto (light)" ;; */dark) label="Auto (dark)" ;; *) label=Auto ;; esac ;;
+                  light) icon="☀"; label="Light" ;;
+                  dark)  icon="☾"; label="Dark" ;;
+                esac
+                if [[ $action == status ]]; then
+                  echo "$label"
+                else
+                  printf '{"text":"%s","tooltip":"%s  ·  Toggle Auto / Dark  ·  Ctrl + Cmd + T"}\n' "$icon" "$label"
+                fi
+                exit 0 ;;
+              prepare) ;;
+              sync) [[ $mode == auto ]] || exit 0 ;;
+              toggle) if [[ $mode == dark ]]; then mode=auto; else mode=dark; fi ;;
+              auto|light|dark) mode=$action ;;
+              *) echo 'Usage: mac-theme [auto|light|dark|toggle|status]' >&2; exit 2 ;;
+            esac
+
+            palette=$mode
+            if [[ $mode == auto ]]; then
+              palette=$(${solarPython}/bin/python3 -s ${solarMode})
+            fi
+            base=${lib.escapeShellArg themeRoot}
+            target="$base/$palette"
+            test -r "$target/niri.kdl"
+            if [[ $action != prepare && $action != sync ]]; then
+              echo "$mode" > "$state/mode.new"
+              mv -fT "$state/mode.new" "$state/mode"
+            fi
+            # Retry a failed settings update at the next Auto check.
+            if [[ $action == prepare || $target != "$current" ]]; then
+              touch "$state/pending"
+              ln -sfnT "$target" "$state/current"
+            fi
+            # Auto and forced Dark can look identical after sunset. Refresh just
+            # the mode indicator in that case. Skip idle timer ticks entirely.
+            if [[ $action != prepare && -n ''${NIRI_SOCKET:-} && ( $action != sync || -e $state/pending ) ]]; then
+              systemctl --user kill --kill-whom=main --signal=RTMIN+8 waybar.service || true
+            fi
+            [[ -e $state/pending ]] || exit 0
+
+            for plugin in qt5ct qt6ct; do
+              dir="''${XDG_CONFIG_HOME:-$HOME/.config}/$plugin"
+              file="$dir/$plugin.conf"
+              if [[ -e $file || -L $file ]]; then
+                case "$(readlink "$file" || true)" in
+                  "$base/light/qt.conf"|"$base/dark/qt.conf") ;;
+                  *) continue ;; # Respect an existing personal Qt configuration.
+                esac
+              fi
+              # Both Qt plugins watch their own config directory for changes.
+              mkdir -p "$dir"
+              ln -sfnT "$target/qt.conf" "$file"
+            done
+
+            case "$palette" in
+              dark)  gtk=${lib.escapeShellArg theme.dark.gtk}; icons=${lib.escapeShellArg theme.dark.icons}; signal=USR1 ;;
+              light) gtk=${lib.escapeShellArg theme.light.gtk}; icons=${lib.escapeShellArg theme.light.icons}; signal=USR2 ;;
+            esac
+            export GSETTINGS_SCHEMA_DIR="${pkgs.glib.getSchemaPath pkgs.gsettings-desktop-schemas}"
+            gs=${pkgs.glib.bin}/bin/gsettings
+            schema=org.gnome.desktop.interface
+            if [[ $action != prepare && -n ''${NIRI_SOCKET:-} && $target != "$current" ]]; then
+              ${niri}/bin/niri msg action load-config-file || true
+              ${pkgs.mako}/bin/makoctl reload || true
+              systemctl --user --no-block try-restart swayosd.service mac-wallpaper.service || true
+              ${pkgs.procps}/bin/pkill -"$signal" -u "$UID" -x foot || true
+            fi
+            "$gs" set "$schema" gtk-theme "$gtk"
+            "$gs" set "$schema" icon-theme "$icons"
+            "$gs" set "$schema" color-scheme "prefer-$palette"
+            rm -f "$state/pending"
+          '';
+        in {
+          # Each feature contributes its own light and dark files. The home
+          # generation contains both immutable sets. Only the selection changes.
+          options.macbook.themeFiles = mkOption {
+            type = types.attrsOf (types.attrsOf types.package);
+            internal = true;
+          };
+          config = {
+            home.packages = with pkgs; [
+              themeTool gnome-themes-extra papirus-icon-theme adwaita-icon-theme
+            ];
+            dconf.settings."org/gnome/desktop/interface" = {
+              accent-color = theme.systemAccent;
+              cursor-theme = "Adwaita";
+            };
+            xdg.configFile = {
+              "macbook/themes".source = pkgs.linkFarm "macbook-themes"
+                (lib.concatMap (mode: lib.mapAttrsToList (name: path: {
+                  name = "${mode}/${name}";
+                  inherit path;
+                }) config.macbook.themeFiles.${mode}) modes);
+              "systemd/user/niri.service.d/10-macbook-theme.conf".text = ''
+                [Service]
+                ExecStartPre=-${themeCommand} prepare
+              '';
+            };
+            xdg.desktopEntries = {
+              mac-theme = action "Toggle Auto / Dark" "preferences-desktop-theme" "${themeCommand} toggle"
+                [ "theme" "appearance" "toggle dark mode" ];
+              mac-auto = action "Set Auto Mode" "preferences-system-time" "${themeCommand} auto"
+                [ "theme" "appearance" "automatic" "sunrise" "sunset" ];
+              mac-light = action "Set Light Mode" "weather-clear" "${themeCommand} light"
+                [ "theme" "appearance" ];
+              mac-dark = action "Set Dark Mode" "weather-clear-night" "${themeCommand} dark"
+                [ "theme" "appearance" ];
+            };
+            systemd.user = {
+              timers.mac-theme-sync = {
+                Unit = {
+                  Description = "Follow local sunrise and sunset";
+                  PartOf = [ "graphical-session.target" ];
+                };
+                Timer = {
+                  OnCalendar = "*:0/5";
+                  AccuracySec = "10s";
+                  OnTimezoneChange = true;
+                  OnClockChange = true;
+                };
+                Install.WantedBy = [ "graphical-session.target" ];
+              };
+              services.mac-theme-sync = {
+                Unit = {
+                  Description = "Update the desktop in Auto mode";
+                  PartOf = [ "graphical-session.target" ];
+                  After = [ "niri.service" ];
+                  ConditionEnvironment = "NIRI_SOCKET";
+                };
+                Service = { Type = "oneshot"; ExecStart = "${themeCommand} sync"; };
+              };
+            };
+            home.checks = [ (pkgs.runCommand "check-macbook-appearance" { } ''
+              export HOME="$TMPDIR"
+              mkdir -p "$HOME/${active}"
+              case "$(${solarPython}/bin/python3 -s ${solarMode})" in light|dark) ;; *) exit 1 ;; esac
+              for mode in light dark; do
+                files=${config.xdg.configFile."macbook/themes".source}/$mode
+                for f in fuzzel.ini foot.ini; do
+                  ln -sfnT "$files/$f" "$HOME/${active}/$f"
+                done
+                ${pkgs.fuzzel}/bin/fuzzel --check-config --config=${config.xdg.configFile."fuzzel/fuzzel.ini".source}
+                ${pkgs.foot}/bin/foot --check-config --config=${config.xdg.configFile."foot/foot.ini".source}
+              done
+              touch "$out"
+            '') ];
+          };
+        };
+    };
+
+    qtPalette.home = { pkgs, ... }:
+      let
+        # Qt 5 reads through PlaceholderText. Qt 6 also reads the final Accent.
+        qtPalette = p:
+          let
+            colors = ink: with p; lib.concatMapStringsSep ", " (c: "#ff${c}") [
+              ink panel surface surface border border ink text ink surface background
+              background accent surface accent accent panel background panel ink muted accent
+            ];
+          in pkgs.writeText "qt-colors.conf" ''
+            [ColorScheme]
+            active_colors=${colors p.text}
+            inactive_colors=${colors p.text}
+            disabled_colors=${colors p.muted}
+          '';
+        qtConfig = p: pkgs.writeText "qt.conf" ''
+          [Appearance]
+          style=Fusion
+          custom_palette=true
+          color_scheme_path=${qtPalette p}
+          icon_theme=${p.icons}
+        '';
+      in {
+        macbook.themeFiles = forModes (_: p: { "qt.conf" = qtConfig p; });
+      };
+
+    wallpaper.home = { pkgs, ... }:
+      let
+        # One landscape, rasterized twice at build time. The shared horizon keeps
+        # the desktop and lock screen aligned. No downloads or animation process.
+        landscape = mode:
+          let tone = light: dark: if mode == "light" then light else dark;
+          in pkgs.writeText "inlet-${mode}.svg" ''
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+                 width="2880" height="1800" viewBox="0 0 1600 1000">
+              <defs>
+                <linearGradient id="sky" x2="0" y2="1">
+                  <stop stop-color="#${tone "86bccc" "0b1427"}"/>
+                  <stop offset=".65" stop-color="#${tone "dceddf" "254661"}"/>
+                  <stop offset="1" stop-color="#${tone "ffdda8" "658b98"}"/>
+                </linearGradient>
+                <linearGradient id="water" x2="0" y2="1">
+                  <stop stop-color="#${tone "fce2bf" "557888"}"/>
+                  <stop offset=".24" stop-color="#${tone "acced0" "284558"}"/>
+                  <stop offset="1" stop-color="#${tone "508b98" "0d1c2b"}"/>
+                </linearGradient>
+                <radialGradient id="halo">
+                  <stop stop-color="#${tone "ffd692" "88d6db"}" stop-opacity="${tone ".96" ".22"}"/>
+                  <stop offset="1" stop-color="#${tone "ffe4a8" "80bcd7"}" stop-opacity="0"/>
+                </radialGradient>
+                <g id="inlet">
+                  <path fill="#${tone "adc4bf" "42657a"}" d="M0 365L384 394 528 359 580 376 650 369 797 433 858 424 990 480 1135 422 1210 430 1348 364 1600 328V594H0Z"/>
+                  <path fill="#${tone "83abb0" "304e66"}" d="M0 300L198 344 304 323 464 412 535 428 647 491 778 510 872 537 1026 552 1264 451 1324 456 1499 354 1600 345V594H0Z"/>
+                  <path fill="#${tone "548c99" "203b50"}" d="M0 312L107 353 158 349 292 415 356 425 497 498 558 508 669 563 877 594H0Z"/>
+                  <path fill="#${tone "346f7f" "152e43"}" d="M1600 370L1458 440 1363 463 1252 522 1126 546 1055 574 916 594H1600Z"/>
+                  <path fill="#${tone "1a5363" "0d2032"}" d="M0 409L76 416 189 477 248 487 360 551 550 594H0Z"/>
+                </g>
+              </defs>
+              <rect width="1600" height="594" fill="url(#sky)"/>
+              <circle cx="900" cy="318" r="410" fill="url(#halo)"/>
+              ${lib.optionalString (mode == "dark") ''
+                <path stroke="#e2f8ff" stroke-linecap="round" stroke-width="3" opacity=".7"
+                  d="M285 130h.1M383 278h.1M430 255h.1M626 119h.1M688 238h.1M796 301h.1M983 145h.1M1150 192h.1M1357 301h.1M1484 159h.1"/>
+              ''}
+              <circle cx="900" cy="318" r="${tone "76" "54"}" fill="#${tone "fffbe1" "ddf7f2"}"/>
+              <rect y="594" width="1600" height="406" fill="url(#water)"/>
+              <use xlink:href="#inlet"/>
+              <use xlink:href="#inlet" transform="translate(0 1039.5) scale(1 -.75)" opacity=".52"/>
+              <path fill="#${tone "fff9d7" "b3dfde"}" opacity=".65"
+                d="M829 594h142l-87 4zM838 604h128l-61 4zM862 616h121l-72 4zM811 628h107l-54 4zM849 646h119l-76 5zM882 663h60l-32 3zM832 689h94l-48 3zM882 719h88l-73 3zM837 768h70l-31 2z"/>
+            </svg>
+          '';
+      in {
+        macbook.themeFiles = forModes (mode: _: {
+          "wallpaper.png" = pkgs.runCommand "inlet-${mode}.png" { } ''
+            ${pkgs.resvg}/bin/resvg ${landscape mode} "$out"
+          '';
+        });
+        systemd.user.services.mac-wallpaper = sessionService "Desktop wallpaper"
+          "${pkgs.swaybg}/bin/swaybg -i %h/${active}/wallpaper.png -m fill";
+      };
+
+    nightTint.home = { pkgs, ... }:
+      let
+        # Some Apple panels expose a colour matrix without a gamma table. Use a
+        # click-through warm overlay on demand. It runs only while enabled, avoids
+        # polling and needs no location data. The tint can appear in screen shares.
+        night = pkgs.runCommandCC "mac-night" {
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.gtk3 pkgs.gtk-layer-shell ];
+        } ''
+          cat > night.c <<'EOF'
+          #include <gtk/gtk.h>
+          #include <gtk-layer-shell.h>
+
+          static gboolean draw(GtkWidget *window, cairo_t *cr, gpointer data) {
+              cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+              cairo_set_source_rgba(cr, 1.0, 0.48, 0.10, 0.14);
+              cairo_paint(cr);
+              return TRUE;
+          }
+
+          static void add(GdkDisplay *display, GdkMonitor *monitor, gpointer data) {
+              GtkWidget *widget = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+              GtkWindow *win = GTK_WINDOW(widget);
+              gtk_layer_init_for_window(win);
+              gtk_layer_set_namespace(win, "mac-night");
+              gtk_layer_set_monitor(win, monitor);
+              gtk_layer_set_layer(win, GTK_LAYER_SHELL_LAYER_OVERLAY);
+              gtk_layer_set_exclusive_zone(win, -1);
+              gtk_layer_set_keyboard_mode(win, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+              for (int e = 0; e < GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER; ++e)
+                  gtk_layer_set_anchor(win, e, TRUE);
+              gtk_widget_set_visual(widget, gdk_screen_get_rgba_visual(gtk_widget_get_screen(widget)));
+              gtk_widget_set_app_paintable(widget, TRUE);
+              g_signal_connect(widget, "draw", G_CALLBACK(draw), NULL);
+              gtk_widget_realize(widget);
+              cairo_region_t *empty = cairo_region_create();
+              gtk_widget_input_shape_combine_region(widget, empty);
+              cairo_region_destroy(empty);
+              g_object_set_data_full(G_OBJECT(monitor), "tint", g_object_ref(widget), g_object_unref);
+              gtk_widget_show(widget);
+          }
+
+          static void drop(GdkDisplay *display, GdkMonitor *monitor, gpointer data) {
+              GtkWidget *widget = g_object_steal_data(G_OBJECT(monitor), "tint");
+              if (widget) {
+                  gtk_widget_destroy(widget);
+                  g_object_unref(widget);
+              }
+          }
+
+          int main(int argc, char **argv) {
+              gtk_init(&argc, &argv);
+              if (!gtk_layer_is_supported()) return 1;
+              GdkDisplay *display = gdk_display_get_default();
+              g_signal_connect(display, "monitor-added", G_CALLBACK(add), NULL);
+              g_signal_connect(display, "monitor-removed", G_CALLBACK(drop), NULL);
+              for (int i = 0; i < gdk_display_get_n_monitors(display); ++i)
+                  add(display, gdk_display_get_monitor(display, i), NULL);
+              gtk_main();
+              return 0;
+          }
+          EOF
+          $CC -O2 night.c -o "$out" $(pkg-config --cflags --libs gtk+-3.0 gtk-layer-shell-0)
+        '';
+      in {
+        systemd.user.services.mac-night = {
+          Unit = {
+            Description = "Warm screen tint";
+            PartOf = [ "graphical-session.target" ];
+            ConditionEnvironment = "NIRI_SOCKET";
+          };
+          Service = {
+            Environment = [ "GDK_BACKEND=wayland" ];
+            ExecStart = toString night;
+            Slice = "session.slice";
+          };
+        };
+      };
+  };
+
+  # The same top-level module interface works for every feature. Labels in
+  # evaluation errors identify the feature even though all live in one file.
+  desktop = lib.evalModules {
+    modules = [
+      {
+        options = {
+          nixos = mkOption { type = types.deferredModule; };
+          home = mkOption { type = types.deferredModule; };
+        };
+      }
+    ] ++ lib.mapAttrsToList (name: feature:
+      lib.setDefaultModuleLocation "macbook.nix#${name}" feature
+    ) features;
+  };
+in
+{
+  options.macbook = preferences;
+  imports = [ desktop.config.nixos ];
+}
