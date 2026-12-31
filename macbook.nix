@@ -288,6 +288,8 @@ let
         programs.niri.enable = true;
         # Niri 26.04 hardcodes the swipe counts. Reuse its direction threshold
         # and native animations, and let libinput handle button-down dragging.
+        # Disable view panning for pointer-initiated title-bar moves, so a
+        # horizontal three-finger drag moves the window just like Cmd+drag.
         # A new upstream version should never block an Aurora system update.
         programs.niri.package =
           if pkgs.niri.version != "26.04" then
@@ -332,6 +334,13 @@ let
                 +            );
                 +        }
                          let _ = device.config_dwt_set_enabled(c.dwt);
+                --- a/src/handlers/xdg_shell.rs
+                +++ b/src/handlers/xdg_shell.rs
+                @@ -135,3 +135,3 @@
+                             PointerOrTouchStartData::Pointer(_) => {
+                -                if let Some(grab) = MoveGrab::new(self, start_data, window.clone(), true, None) {
+                +                if let Some(grab) = MoveGrab::new(self, start_data, window.clone(), false, None) {
+                                     pointer.set_grab(self, grab, serial, Focus::Clear);
               '')
             ];
           });

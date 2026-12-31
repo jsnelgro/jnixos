@@ -134,7 +134,8 @@ runs when that file is absent. If you change ports or monitors, use
 | Gesture | Action |
 | --- | --- |
 | Scroll with two fingers | Classic scrolling. Move down to scroll down the page. |
-| Rest three fingers, then move | Drag files, select text or drag a title bar without clicking. |
+| Rest three fingers, then move | Drag files or select text without clicking. |
+| Drag a title bar with three fingers | Move the window in any direction, including sideways. |
 | Hold ⌘ and drag three fingers | Move a window from anywhere inside it. |
 | Swipe four fingers horizontally | Scroll through Niri columns. |
 | Swipe four fingers vertically | Open or close the overview. |
@@ -142,11 +143,15 @@ runs when that file is absent. If you change ports or monitors, use
 Switch workspaces with Ctrl+Left or Ctrl+Right in apps. Use Ctrl+Option+Left
 or Ctrl+Option+Right on an empty workspace.
 
-Niri 26.04 needs a small patch to use libinput's three-finger drag and
-route four-finger swipes by direction. The first deploy builds Niri locally.
-Log out and back in after switching to start the new compositor. If Aurora
-ships another Niri version, the build warns and uses its stock gestures
-until the patch is reviewed. Classic scrolling stays enabled.
+Mouse drags on title bars also move windows. Tiled windows resist a
+short pull before detaching. Holding a drag at the left or right screen
+edge still scrolls to let you drop a window into an off-screen column.
+
+Niri 26.04 needs a small patch for these gestures. The first deploy and
+any patch changes rebuild Niri locally. **Log out and back in** to start
+the new compositor. If Aurora ships another Niri version, the build warns
+and uses its stock gestures until the patch is reviewed. Classic scrolling
+stays enabled.
 
 ## Desktop controls
 
