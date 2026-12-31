@@ -1,9 +1,40 @@
-# jnixos
+# jnixos · Hyprland trial
 
-Niri, Home Manager, Steam and desktop theming for an M1 MacBook running
+Hyprland and stock Niri share one Home Manager profile on an M1 MacBook running
 [Aurora NixOS Minimal](https://github.com/aurora-silicon/nixos-aurora).
 The desktop lives in [macbook.nix](macbook.nix). Aurora manages the hardware,
 accounts, bootloader, system packages and update channel.
+
+## Try it from an existing jnixos installation
+
+Keep the existing import in `/etc/nixos/owner.nix`. From a clean checkout, run
+
+```sh
+cd ~/jnixos
+git fetch origin
+git switch hyprland
+git pull --ff-only
+./deploy boot
+```
+
+Reboot after the build succeeds. At the text login, sign in normally for
+Hyprland or press **F3** to select stock Niri for that login. Log out with
+⌘ Shift Q to try the other session. The branch shares your theme, bar,
+shortcuts, app launcher, lock screen and Steam setup between desktops.
+Only Hyprland starts Hyprshell.
+
+To leave the trial, run the following and reboot after a successful build.
+
+```sh
+cd ~/jnixos
+git switch main
+./deploy boot
+```
+
+If the trial fails to boot, press Esc at GRUB and select the previous
+generation. Deploy `main` again to restore the files in `/etc/nixos/jnixos`
+before using `aurora-update`. Switching Git branches alone only changes the
+working copy.
 
 ## One-time setup
 
@@ -12,7 +43,7 @@ Start with Aurora Minimal after first boot. Keep its generated
 Use your normal account for Git. For a fresh checkout, run
 
 ```sh
-git clone https://github.com/jsnelgro/jnixos.git ~/jnixos
+git clone --branch hyprland https://github.com/jsnelgro/jnixos.git ~/jnixos
 cd ~/jnixos
 ```
 
@@ -79,24 +110,35 @@ Keep the installer modules and credentials private. If you previously ran
 Preserve any local work and restore the original non-Git installer directory
 before using this workflow. Git belongs in `~/jnixos`.
 
-## Trackpad
+## Hyprland trackpad
 
 | Gesture | Action |
 | --- | --- |
 | Scroll with two fingers | Classic scrolling. Move down to scroll down the page. |
 | Rest three fingers, then move | Drag files, select text or drag a title bar without clicking. |
 | Hold ⌘ and drag three fingers | Move a window from anywhere inside it. |
-| Swipe four fingers horizontally | Scroll through Niri columns. |
-| Swipe four fingers vertically | Open or close the overview. |
+| Swipe four fingers horizontally | Pan through columns in the scrolling layout. |
+| Swipe four fingers vertically | Toggle the workspace overview on release. |
 
 Switch workspaces with Ctrl+Left or Ctrl+Right in apps. Use Ctrl+Option+Left
 or Ctrl+Option+Right on an empty workspace.
 
-Niri 26.04 needs a small patch to use libinput's three-finger drag and
-route four-finger swipes by direction. The first deploy builds Niri locally.
-Log out and back in after switching to start the new compositor. If Aurora
-ships another Niri version, the build warns and uses its stock gestures
-until the patch is reviewed. Classic scrolling stays enabled.
+Hyprland uses native libinput three-finger drag and its built-in
+`scroll_move` gesture. **Ctrl+Up** also toggles the Hyprshell overview.
+It shows workspace layouts with app icons and titles. The overview does
+not follow your fingers like Niri's. HyprExpo requires compositor hooks
+that are unavailable on ARM64. No compositor plugins or local gesture
+patches are used.
+
+The Niri fallback uses its upstream three-finger swipes for columns and
+workspaces, and four fingers vertically for overview. Two-finger scrolling
+is classic in both sessions. The patched Niri setup stays on `main`.
+
+This branch targets Aurora's Hyprland 0.57.2 and Hyprshell 4.10.11.
+To check a running Hyprland session, use `hyprctl configerrors`,
+`hyprctl getoption input:touchpad:drag_3fg` (expected value 1) and
+`systemctl --user status hyprshell mac-keys-bridge`. The bridge stops
+intentionally while Gaming Keys is on.
 
 ## Desktop controls
 

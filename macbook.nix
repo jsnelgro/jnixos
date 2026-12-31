@@ -29,21 +29,7 @@
 # The top bar's Menu also works. Aurora GameMode runs independently.
 #
 # Shortcuts (Cmd is Super, Option is Alt)
-#   Cmd+Space           Search              Ctrl+Cmd+T         Auto / Dark
-#   Cmd+Return          Open Foot           Cmd+Shift+H        Home folder
-#   Cmd+Tab             App picker (Return) Cmd+grave          Same app windows
-#   Option+Tab          All windows         Space in Files     Preview
-#   Cmd+Q / Cmd+W       Close app / tab     Cmd+Ctrl+Q         Lock screen
-#   Cmd+M / Cmd+H       Hide window / app   Cmd+Shift+M        Show Hidden
-#   Cmd+Option+M        Move back to Main   Cmd+Ctrl+F         Fullscreen
-#   Ctrl+Up             Overview            Ctrl+Left / Right  Change space in apps
-#   Ctrl+Option+Left / Right                Change space even on an empty desktop
-#   Cmd+Ctrl+arrows     Focus tiles         Add Shift          Move tiles
-#   Cmd+Ctrl+R          Cycle widths        Cmd+Ctrl+V         Float / tile
-#   Cmd+Shift+3 / 4 / 5 Capture screen / selection / window
-#   Cmd+arrows          Line / document     Option+Left/Right  Word
-#   Cmd+C / V           Copy / paste        Ctrl+C in Foot     Interrupt
-#   Cmd+Shift+Q         End the session after confirmation
+#   See shortcutGuide below for the full list.
 #
 # Emoji, calculator and clipboard results are copied. Paste with Cmd+V.
 # Cmd+Shift+V goes to the app as Ctrl+Shift+V, as does Cmd+Option+Shift+V.
@@ -116,15 +102,16 @@ let
     categories = [ "Utility" ];
     settings.Keywords = lib.concatStringsSep ";" keywords + ";";
   };
+  isHypr = ''[[ "''${XDG_CURRENT_DESKTOP:-}" == Hyprland ]]'';
   sessionService = description: exec: {
     Unit = {
       Description = description;
       PartOf = [ "graphical-session.target" ];
       After = [ "niri.service" ];
-      ConditionEnvironment = "NIRI_SOCKET";
+      ConditionEnvironment = "WAYLAND_DISPLAY";
     };
     Service = {
-      ExecStart = exec;
+      ExecStart = toString exec;
       Slice = "session.slice";
       Restart = "on-failure";
       RestartSec = 2;
@@ -190,7 +177,7 @@ let
         memoryPercent = 100;
         memoryMax = 8 * 1024 * 1024 * 1024;
       };
-      # Mirror Aurora's graphical profiles. Leave Niri and the desktop daemons
+      # Mirror Aurora's graphical profiles. Leave the compositor and desktop daemons
       # in session.slice, outside the application pressure policy.
       systemd.user.slices.app.sliceConfig = {
         ManagedOOMMemoryPressure = "kill";
@@ -234,67 +221,271 @@ let
       };
     };
 
-    # NixOS owns the display manager, compositor and portal integration.
-    # Home Manager owns the layout, shortcuts and the second gaming layout.
-    niri = {
-      nixos = { config, pkgs, ... }: {
+    # The greeter defaults to Hyprland. F3 offers either desktop on each login.
+    sessions.nixos = { config, pkgs, ... }:
+      let sessions = config.services.displayManager.sessionData.desktops;
+      in {
+        programs.hyprland.enable = true;
         programs.niri.enable = true;
-        # Niri 26.04 hardcodes the swipe counts. Reuse its direction threshold
-        # and native animations, and let libinput handle button-down dragging.
-        # A new upstream version should never block an Aurora system update.
-        programs.niri.package =
-          if pkgs.niri.version != "26.04" then
-            lib.warn "Review the trackpad patch for Niri ${pkgs.niri.version}. Using stock gestures." pkgs.niri
-          else pkgs.niri.overrideAttrs (old: {
-            patches = (old.patches or []) ++ [
-              (pkgs.writeText "niri-macbook-trackpad.patch" ''
-                --- a/Cargo.toml
-                +++ b/Cargo.toml
-                @@ -76 +76 @@
-                -input = { version = "0.10.0", features = ["libinput_1_21"] }
-                +input = { version = "0.10.0", features = ["libinput_1_28"] }
-                --- a/src/input/mod.rs
-                +++ b/src/input/mod.rs
-                @@ -3747,8 +3747,2 @@
-                -        if event.fingers() == 3 {
-                +        if event.fingers() == 4 {
-                             self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
-                -
-                -            // We handled this event.
-                -            return;
-                -        } else if event.fingers() == 4 {
-                -            self.niri.layout.overview_gesture_begin();
-                -            self.niri.queue_redraw_all();
-                @@ -3814,2 +3808,2 @@
-                -                if let Some(output) = self.niri.output_under_cursor() {
-                +                if self.niri.output_under_cursor().is_some() {
-                                     if cx.abs() > cy.abs() {
-                @@ -3833,5 +3827,4 @@
-                                     } else {
-                -                        self.niri
-                -                            .layout
-                -                            .workspace_switch_gesture_begin(&output, true);
-                +                        self.niri.layout.overview_gesture_begin();
-                +                        self.niri.queue_redraw_all();
-                                     }
-                @@ -4686,2 +4679,7 @@
-                         let _ = device.config_tap_set_enabled(c.tap);
-                +        if device.config_3fg_drag_get_finger_count() >= 3 {
-                +            let _ = device.config_3fg_drag_set_enabled(
-                +                input::ThreeFingerDragState::EnabledThreeFinger,
-                +            );
-                +        }
-                         let _ = device.config_dwt_set_enabled(c.dwt);
-              '')
-            ];
-          });
+        services.displayManager.defaultSession = "hyprland";
         services.greetd = {
           enable = true;
           useTextGreeter = true;
           settings.default_session.command =
-            "${pkgs.tuigreet}/bin/tuigreet --time --remember --cmd ${config.programs.niri.package}/bin/niri-session";
+            "${pkgs.tuigreet}/bin/tuigreet --time --remember"
+            + " --sessions ${sessions}/share/wayland-sessions"
+            + " --cmd ${config.programs.hyprland.package}/bin/start-hyprland";
         };
       };
+
+    hyprland.home = { config, osConfig, pkgs, ... }:
+      let
+        themeCommand = command config "theme";
+        locker = command config "lock";
+        logout = command config "logout";
+
+        # Leave titles in the picker. Only a validated address enters Lua.
+        appPicker = pkgs.writeShellScript "mac-hypr-apps" ''
+          set -euo pipefail
+          rows=$(hyprctl -j clients | ${pkgs.jq}/bin/jq -r --arg mode "$1" '
+            def rank: if .focusHistoryID < 0 then 2147483647 else .focusHistoryID end;
+            def app: if (.class // "") == "" then .address else .class end;
+            map(select(.mapped and (.hidden | not))) | sort_by(rank)
+            | if $mode == "same" then (.[0] | app) as $active | map(select(app == $active))
+              elif $mode == "all" then .
+              else group_by(app) | map(min_by(rank)) | sort_by(rank) end
+            | .[] | [.address, ((.class // "Window") + "   " + (.title // ""))] | @tsv')
+          [[ -n $rows ]] || exit 0
+          count=$(printf '%s\n' "$rows" | wc -l)
+          index=0
+          if (( count > 1 )); then
+            if [[ $1 == back ]]; then index=$((count-1)); else index=1; fi
+          fi
+          pick=$(printf '%s\n' "$rows" | fuzzel --dmenu --only-match --prompt="Windows  " \
+            --with-nth=2 --select-index="$index") || exit 0
+          addr=''${pick%%$'\t'*}
+          [[ $addr =~ ^0x[0-9a-fA-F]+$ ]] || exit 1
+          exec hyprctl dispatch "hl.dsp.focus({ window = 'address:$addr' })"
+        '';
+
+        # Only read a palette name at runtime. Both color sets are immutable.
+        colors = p: ''{ active_border = "rgb(${p.accent})", inactive_border = "rgb(${p.border})" }'';
+        overviewStyle = p: ''
+          :root {
+            --bg-window-color: #${p.panel};
+            --bg-color: #${p.surface};
+            --bg-color-hover: #${p.selection};
+            --text-color: #${p.text};
+            --border-color: #${p.border};
+            --border-color-active: #${p.accent};
+            --border-size: 2px;
+          }
+        '';
+      in {
+        # HyprExpo's function hooks require x86-64. Hyprshell uses the public
+        # compositor socket on ARM and registers Ctrl+Up itself.
+        services.hyprshell = {
+          enable = true;
+          systemd.target = "hyprland-session.target";
+          style = ''
+            ${overviewStyle theme.light}
+            @media (prefers-color-scheme: dark) { ${overviewStyle theme.dark} }
+          '';
+          settings = {
+            version = 4;
+            windows.overview = {
+              modifier = "ctrl";
+              key = "Up";
+              launcher = { show_when_empty = false; plugins.applications = { }; };
+            };
+          };
+        };
+        systemd.user.services.hyprshell.Unit.PartOf = [ "hyprland-session.target" ];
+
+        macbook.themeFiles = forModes (mode: _: { palette = pkgs.writeText "palette" mode; });
+        wayland.windowManager.hyprland = {
+          enable = true;
+          package = null;
+          portalPackage = null;
+          configType = "lua";
+          systemd = {
+            enable = true;
+            # This list replaces Home Manager's defaults. Keep both target
+            # commands so user services get the new Wayland environment.
+            extraCommands = [
+              "systemctl --user stop hyprland-session.target"
+              "(${themeCommand} prepare || true)"
+              "systemctl --user start hyprland-session.target"
+            ];
+          };
+          settings = {
+            monitor = { output = ""; mode = "preferred"; position = "auto"; scale = "auto"; };
+            config = {
+              general = {
+                layout = "scrolling";
+                gaps_in = 4;
+                gaps_out = 8;
+                border_size = 2;
+              };
+              scrolling = {
+                column_width = 0.5;
+                explicit_column_widths = "0.5, 0.66667, 1.0";
+                wrap_focus = false;
+              };
+              input = {
+                repeat_delay = 280;
+                repeat_rate = 35;
+                follow_mouse = 0;
+                touchpad = {
+                  natural_scroll = false;
+                  clickfinger_behavior = true;
+                  disable_while_typing = true;
+                  drag_3fg = 1;
+                };
+              };
+              decoration = { blur.enabled = false; shadow.enabled = false; rounding = 8; };
+              misc = { disable_hyprland_logo = true; disable_splash_rendering = true; };
+            };
+            gesture = { fingers = 4; direction = "horizontal"; action = "scroll_move"; };
+            window_rule = [
+              {
+                name = "floating-controls";
+                match.class = "(?i)^(org[.]pulseaudio[.]pavucontrol|pavucontrol|blueman-manager)$";
+                float = true;
+              }
+              {
+                name = "picture-in-picture";
+                match = { class = "(?i)firefox"; title = "^Picture-in-Picture$"; };
+                float = true;
+              }
+            ];
+          };
+          extraConfig = ''
+            function macPalette()
+                local file = io.open(os.getenv("HOME") .. "/${active}/palette", "r")
+                local mode = file and file:read("*l") or "${fallbackMode}"
+                if file then file:close() end
+                local col = mode == "light" and ${colors theme.light} or ${colors theme.dark}
+                hl.config({ general = { col = col } })
+            end
+            macPalette()
+
+            local function overview()
+                hl.exec_cmd([=[${pkgs.hyprshell}/bin/hyprshell socat '"OpenOverview"']=])
+            end
+            hl.gesture({
+                fingers = 4, direction = "vertical",
+                action = { finish = function(event)
+                    if not event.cancelled then overview() end
+                end },
+            })
+
+            local function appAction(hide)
+                return function()
+                    local active = hl.get_active_window()
+                    if not active then return end
+                    local class, address = active.class, active.address
+                    for _, win in ipairs(hl.get_windows()) do
+                        if win.address == address or (class and class ~= "" and win.class == class) then
+                            if hide then
+                                hl.dispatch(hl.dsp.window.move({ window = win, workspace = "special:Hidden", follow = false }))
+                            else
+                                hl.dispatch(hl.dsp.window.close({ window = win }))
+                            end
+                        end
+                    end
+                end
+            end
+
+            local bind, dsp = hl.bind, hl.dsp
+            local run = dsp.exec_cmd
+
+            -- Keep search, locking and hardware keys when Gaming Keys is on.
+            local function essentials()
+                local escape = { dont_inhibit = true }
+                local locked = { locked = true }
+                local repeatable = { locked = true, repeating = true }
+                local osd = "${pkgs.swayosd}/bin/swayosd-client "
+                bind("SUPER + Space", run("fuzzel"), escape)
+                bind("SUPER + CTRL + Q", run("${locker}"), escape)
+                bind("XF86AudioRaiseVolume", run(osd .. "--output-volume raise"), repeatable)
+                bind("XF86AudioLowerVolume", run(osd .. "--output-volume lower"), repeatable)
+                bind("XF86AudioMute", run(osd .. "--output-volume mute-toggle"), locked)
+                bind("XF86AudioMicMute", run(osd .. "--input-volume mute-toggle"))
+                bind("XF86AudioPlay", run("playerctl play-pause"), locked)
+                bind("XF86AudioNext", run("playerctl next"), locked)
+                bind("XF86AudioPrev", run("playerctl previous"), locked)
+                bind("XF86MonBrightnessUp", run(osd .. "--brightness raise"), repeatable)
+                bind("XF86MonBrightnessDown", run(osd .. "--brightness lower"), repeatable)
+            end
+            essentials()
+            hl.define_submap("gaming", essentials)
+
+            bind("SUPER + Tab", run("${appPicker} next"))
+            bind("SUPER + SHIFT + Tab", run("${appPicker} back"))
+            bind("SUPER + grave", run("${appPicker} same"))
+            bind("ALT + Tab", run("${appPicker} all"))
+            bind("SUPER + CTRL + T", run("${themeCommand} toggle"))
+            bind("SUPER + Return", run("foot"))
+            bind("SUPER + SHIFT + H", run("nautilus --new-window"))
+            bind("SUPER + Q", appAction(false))
+            bind("ALT + F4", dsp.window.close())
+            bind("SUPER + H", appAction(true))
+            bind("SUPER + M", dsp.window.move({ workspace = "special:Hidden", follow = false }))
+            bind("SUPER + SHIFT + M", dsp.workspace.toggle_special("Hidden"))
+            bind("SUPER + ALT + M", dsp.window.move({ workspace = 1 }))
+            bind("SUPER + CTRL + F", dsp.window.fullscreen())
+            bind("SUPER + SHIFT + Q", run("${logout}"))
+
+            bind("XF86LaunchA", overview)
+            bind("XF86Search", run("fuzzel"))
+            -- Xremap emits these Page keys for Ctrl+Left/Right inside apps.
+            bind("SUPER + CTRL + Page_Up", dsp.focus({ workspace = "-1" }))
+            bind("SUPER + CTRL + Page_Down", dsp.focus({ workspace = "+1" }))
+            bind("CTRL + ALT + Left", dsp.focus({ workspace = "-1" }))
+            bind("CTRL + ALT + Right", dsp.focus({ workspace = "+1" }))
+            bind("SUPER + ALT + Up", dsp.window.move({ workspace = "-1" }))
+            bind("SUPER + ALT + Down", dsp.window.move({ workspace = "+1" }))
+
+            for _, direction in ipairs({ "left", "right", "up", "down" }) do
+                bind("SUPER + CTRL + " .. direction, dsp.focus({ direction = direction }))
+                local horizontal = direction == "left" or direction == "right"
+                local move = horizontal and dsp.layout("swapcol " .. direction:sub(1, 1))
+                    or dsp.window.move({ direction = direction })
+                bind("SUPER + CTRL + SHIFT + " .. direction, move)
+            end
+            bind("SUPER + CTRL + bracketleft", dsp.layout("consume_or_expel prev"))
+            bind("SUPER + CTRL + bracketright", dsp.layout("consume_or_expel next"))
+            bind("SUPER + CTRL + R", dsp.layout("colresize +conf"))
+            bind("SUPER + CTRL + M", dsp.window.fullscreen({ mode = "maximized" }))
+            bind("SUPER + CTRL + V", dsp.window.float({ action = "toggle" }))
+            bind("SUPER + mouse:272", dsp.window.drag(), { mouse = true })
+            bind("SUPER + mouse:273", dsp.window.resize(), { mouse = true })
+
+            local shot = '${pkgs.hyprshot}/bin/hyprshot -o "$HOME/Pictures/Screenshots" -m '
+            bind("SUPER + SHIFT + 3", run(shot .. "output -m active"))
+            bind("SUPER + SHIFT + 4", run(shot .. "region"))
+            bind("SUPER + SHIFT + 5", run(shot .. "window -m active"))
+            bind("SUPER + CTRL + SHIFT + 3", run(shot .. "output -m active --clipboard-only"))
+            bind("SUPER + CTRL + SHIFT + 5", run(shot .. "window -m active --clipboard-only"))
+          '';
+        };
+        home.checks = [ (pkgs.runCommand "check-hyprland-session" { } ''
+          export HOME="$TMPDIR" XDG_RUNTIME_DIR="$TMPDIR"
+          cp ${config.xdg.configFile."hyprshell/config.json".source} overview.json
+          ${pkgs.hyprshell}/bin/hyprshell -c "$PWD/overview.json" config check
+          cp ${config.xdg.configFile."hypr/hyprland.lua".source} hyprland.lua
+          mkdir -p "$HOME/${active}"
+          for mode in light dark; do
+            echo "$mode" > "$HOME/${active}/palette"
+            ${osConfig.programs.hyprland.package}/bin/Hyprland --verify-config -c "$PWD/hyprland.lua"
+          done
+          touch "$out"
+        '') ];
+      };
+
+    # Stock Niri remains available on this branch, without a local rebuild.
+    niri = {
 
       home = { config, osConfig, pkgs, ... }:
         let
@@ -495,7 +686,7 @@ let
       in {
         nixos = { pkgs, ... }:
           let
-            # Xremap reads evdev before Niri. Translate only exact chords so other
+            # Xremap reads evdev before the compositor. Translate only exact chords so other
             # modifiers (for example Ctrl+Cmd+Q) still reach the compositor unchanged.
             # The default map follows physical Apple US key positions. Keep the layout
             # selected at first boot for normal typing. Adapt punctuation here if needed.
@@ -651,8 +842,12 @@ let
             };
           };
         home = { pkgs, ... }: {
-          systemd.user.services.mac-keys-bridge = sessionService "Match shortcuts to the focused Niri app"
-            "${remapper pkgs} --bridge --desktop=niri";
+          systemd.user.services.mac-keys-bridge = sessionService "Match shortcuts to the focused app"
+            (pkgs.writeShellScript "mac-keys-bridge" ''
+              desktop=niri
+              if ${isHypr}; then desktop=hypr; fi
+              exec ${remapper pkgs} --bridge --desktop="$desktop"
+            '');
         };
       };
 
@@ -664,21 +859,33 @@ let
       home = { config, pkgs, ... }:
         let
           # The xremap rules require a nonempty app identity from the user
-          # bridge. Stopping it bypasses translations for this login only. A separate
-          # validated Niri config also releases the compositor's desktop shortcuts.
+          # bridge. Bypass those translations and leave only essential bindings.
           gaming = pkgs.writeShellScriptBin "mac-gaming" ''
             set -eu
             exec 9>"$XDG_RUNTIME_DIR/mac-gaming.lock"
             ${pkgs.util-linux}/bin/flock -n 9 || exit 0
+            set_keys() {
+              if ${isHypr}; then
+                if [[ $1 == gaming ]]; then
+                  hyprctl dispatch 'hl.dsp.submap("gaming")'
+                  [[ $(hyprctl submap) == gaming ]]
+                else
+                  hyprctl dispatch 'hl.dsp.submap("reset")'
+                  [[ $(hyprctl submap) == default ]]
+                fi
+              else
+                niri msg action load-config-file --path "${config.xdg.configHome}/niri/$1.kdl"
+              fi
+            }
             if systemctl --user is-active --quiet mac-keys-bridge.service; then
               systemctl --user stop mac-keys-bridge.service
-              if ! niri msg action load-config-file --path "${config.xdg.configHome}/niri/gaming.kdl"; then
+              if ! set_keys gaming; then
                 systemctl --user start mac-keys-bridge.service
                 exit 1
               fi
               notify-send 'Gaming keys on' 'Press Cmd + Space and select Toggle Gaming Keys to switch back.'
             else
-              niri msg action load-config-file --path "${config.xdg.configHome}/niri/config.kdl"
+              set_keys config
               systemctl --user start mac-keys-bridge.service
               notify-send 'Desktop shortcuts restored'
             fi
@@ -695,6 +902,40 @@ let
         themeCommand = command config "theme";
         gaming = command config "gaming";
         locker = command config "lock";
+        shortcutGuide = pkgs.writeText "mac-shortcuts" ''
+          Cmd+Space           Search              Ctrl+Cmd+T         Auto / Dark
+          Cmd+Return          Open Foot           Cmd+Shift+H        Home folder
+          Cmd+Tab             App picker (Return) Cmd+grave          Same app windows
+          Option+Tab          All windows         Space in Files     Preview
+          Cmd+Q / Cmd+W       Close app / tab     Cmd+Ctrl+Q         Lock screen
+          Cmd+M / Cmd+H       Hide window / app   Cmd+Shift+M        Show Hidden
+          Cmd+Option+M        Move back to Main   Cmd+Ctrl+F         Fullscreen
+          Ctrl+Up             Overview            Ctrl+Left / Right  Change space in apps
+          Ctrl+Option+Left / Right                Change space even on an empty desktop
+          Cmd+Ctrl+arrows     Focus tiles         Add Shift          Move tiles
+          Cmd+Ctrl+R          Cycle widths        Cmd+Ctrl+V         Float / tile
+          Cmd+Shift+3 / 4 / 5 Capture screen / selection / window
+          Cmd+arrows          Line / document     Option+Left/Right  Word
+          Cmd+C / V           Copy / paste        Ctrl+C in Foot     Interrupt
+          Cmd+Shift+Q         End the session after confirmation
+        '';
+        shortcuts = pkgs.writeShellScript "mac-shortcuts" ''
+          if ${isHypr}; then
+            fuzzel --dmenu --prompt="Shortcuts  " --width=82 --lines=17 < ${shortcutGuide} > /dev/null || true
+          else
+            exec ${niri}/bin/niri msg action show-hotkey-overlay
+          fi
+        '';
+        logout = pkgs.writeShellScriptBin "mac-logout" ''
+          if ${isHypr}; then
+            answer=$(printf 'Cancel\nLog out\n' | fuzzel --dmenu --only-match --lines=2 \
+              --prompt="Save your work first  ") || exit 0
+            [[ $answer == "Log out" ]] || exit 0
+            exec hyprctl dispatch 'hl.dsp.exit()'
+          else
+            exec ${niri}/bin/niri msg action quit
+          fi
+        '';
         # Generate the list offline once at build time. No picker daemon or downloads.
         emojiList = pkgs.runCommand "mac-emoji" { } ''
           ${pkgs.gawk}/bin/awk -F '# ' '/; fully-qualified/ {
@@ -792,16 +1033,16 @@ let
             Sound)        exec pavucontrol ;;
             'Balanced power') exec powerprofilesctl set balanced ;;
             'Low power')  exec powerprofilesctl set power-saver ;;
-            Shortcuts)    exec niri msg action show-hotkey-overlay ;;
+            Shortcuts)    exec ${shortcuts} ;;
             'Lock screen') exec ${locker} ;;
-            'Log out')    exec niri msg action quit ;;
+            'Log out')    exec ${logout}/bin/mac-logout ;;
             Sleep)        exec ${tools} suspend ;;
             Restart)      exec ${tools} reboot ;;
             'Shut down')  exec ${tools} poweroff ;;
           esac
         '';
       in {
-        home.packages = [ menu ];
+        home.packages = [ menu logout ];
         programs.fuzzel = {
           enable = true;
           settings = {
@@ -852,7 +1093,7 @@ let
           mac-controls = action "System Controls" "preferences-system" "${menu}/bin/mac-controls"
             [ "control center" "power" "Wi-Fi" "sleep" "restart" "shut down" ];
           mac-shortcuts = action "Keyboard Shortcuts" "input-keyboard"
-            "${niri}/bin/niri msg action show-hotkey-overlay" [ "help" "keybindings" ];
+            (toString shortcuts) [ "help" "keybindings" ];
           mac-monitor = action "Process Monitor" "utilities-system-monitor"
             "${pkgs.foot}/bin/foot --app-id=mac-monitor -e ${pkgs.btop}/bin/btop" [ "Activity Monitor" "btop" ];
         } // lib.optionalAttrs (clipboardItems > 0) {
@@ -917,72 +1158,80 @@ let
           tooltip { color: #${p.text}; background: #${p.surface}; border: 1px solid #${p.border}; }
           tooltip label { color: #${p.text}; }
         '';
+        bar = desktop: pkgs.writeText "waybar-${desktop}.json" (builtins.toJSON {
+          layer = "top";
+          position = "top";
+          height = 32;
+          spacing = 10;
+          modules-left = [ "custom/controls" "${desktop}/workspaces" ];
+          modules-right = [ "tray" "custom/theme" "network" "pulseaudio" "battery" "clock" ];
+          "custom/theme" = {
+            exec = "${themeCommand} bar";
+            return-type = "json";
+            interval = "once";
+            signal = 8;
+            exec-on-event = false;
+            on-click = "${themeCommand} toggle";
+            on-click-right = menu;
+          };
+          "custom/controls" = {
+            format = "Menu";
+            tooltip = false;
+            on-click = menu;
+            on-click-right = "fuzzel";
+          };
+          "${desktop}/workspaces" = { format = if desktop == "hyprland" then "{name}" else "{value}"; };
+          tray = { spacing = 8; icon-size = 16; };
+          network = {
+            format-wifi = "{essid}";
+            format-ethernet = "Wired";
+            format-disconnected = "Offline";
+            max-length = 18;
+            on-click = "foot --app-id=mac-wifi -e nmtui";
+          };
+          pulseaudio = {
+            format = "Vol  {volume}%";
+            format-muted = "Muted";
+            on-click = "pavucontrol";
+            on-click-right = "${osd} --output-volume mute-toggle";
+            scroll-step = 5;
+            max-volume = 100;
+          };
+          battery = {
+            states = { warning = 20; low = 10; critical = 5; };
+            events = {
+              on-discharging-warning = "notify-send 'Battery at 20%' 'Consider connecting power.'";
+              on-discharging-low = "notify-send -u critical 'Battery at 10%' 'Connect power soon.'";
+              on-discharging-critical = "notify-send -u critical 'Battery at 5%' 'Save your work and plug in now.'";
+            };
+            format = "Bat  {capacity}%";
+            format-charging = "AC  {capacity}%";
+            format-plugged = "AC  {capacity}%";
+            on-click = menu;
+          };
+          clock = {
+            format = "{:%a  %b %d   %H:%M}";
+            tooltip-format = "<tt>{calendar}</tt>";
+          };
+        });
+        startBar = pkgs.writeShellScript "mac-waybar" ''
+          if ${isHypr}; then
+            exec ${pkgs.waybar}/bin/waybar -c ${bar "hyprland"}
+          else
+            exec ${pkgs.waybar}/bin/waybar -c ${bar "niri"}
+          fi
+        '';
       in {
         programs.waybar = {
           enable = true;
           systemd.enable = true;
           style = barStyle fallback;
-          settings = [ {
-            layer = "top";
-            position = "top";
-            height = 32;
-            spacing = 10;
-            modules-left = [ "custom/controls" "niri/workspaces" ];
-            modules-right = [ "tray" "custom/theme" "network" "pulseaudio" "battery" "clock" ];
-            "custom/theme" = {
-              exec = "${themeCommand} bar";
-              return-type = "json";
-              interval = "once";
-              signal = 8;
-              exec-on-event = false;
-              on-click = "${themeCommand} toggle";
-              on-click-right = menu;
-            };
-            "custom/controls" = {
-              format = "Menu";
-              tooltip = false;
-              on-click = menu;
-              on-click-right = "fuzzel";
-            };
-            "niri/workspaces" = { format = "{value}"; };
-            tray = { spacing = 8; icon-size = 16; };
-            network = {
-              format-wifi = "{essid}";
-              format-ethernet = "Wired";
-              format-disconnected = "Offline";
-              max-length = 18;
-              on-click = "foot --app-id=mac-wifi -e nmtui";
-            };
-            pulseaudio = {
-              format = "Vol  {volume}%";
-              format-muted = "Muted";
-              on-click = "pavucontrol";
-              on-click-right = "${osd} --output-volume mute-toggle";
-              scroll-step = 5;
-              max-volume = 100;
-            };
-            battery = {
-              states = { warning = 20; low = 10; critical = 5; };
-              events = {
-                on-discharging-warning = "notify-send 'Battery at 20%' 'Consider connecting power.'";
-                on-discharging-low = "notify-send -u critical 'Battery at 10%' 'Connect power soon.'";
-                on-discharging-critical = "notify-send -u critical 'Battery at 5%' 'Save your work and plug in now.'";
-              };
-              format = "Bat  {capacity}%";
-              format-charging = "AC  {capacity}%";
-              format-plugged = "AC  {capacity}%";
-              on-click = menu;
-            };
-            clock = {
-              format = "{:%a  %b %d   %H:%M}";
-              tooltip-format = "<tt>{calendar}</tt>";
-            };
-          } ];
         };
         xdg.configFile = {
           "waybar/style-light.css".text = barStyle theme.light;
           "waybar/style-dark.css".text = barStyle theme.dark;
         };
+        systemd.user.services.waybar.Service.ExecStart = lib.mkForce (toString startBar);
         systemd.user.services.waybar.Unit = {
           Wants = [ "xdg-desktop-portal.service" ];
           X-Reload-Triggers = map (mode: toString config.xdg.configFile."waybar/style-${mode}.css".source) modes;
@@ -1048,6 +1297,13 @@ let
       home = { config, osConfig, pkgs, ... }:
         let
           niri = osConfig.programs.niri.package;
+          displayPower = state: pkgs.writeShellScript "mac-display-${state}" ''
+            if ${isHypr}; then
+              exec ${osConfig.programs.hyprland.package}/bin/hyprctl dispatch 'hl.dsp.dpms({ action = "${state}" })'
+            else
+              exec ${niri}/bin/niri msg action power-${state}-monitors
+            fi
+          '';
           lockConfig = p: pkgs.writeText "swaylock.conf" ''
             font=Inter
             color=${p.background}
@@ -1099,8 +1355,8 @@ let
               { timeout = 600; command = lock; }
               {
                 timeout = 660;
-                command = "${niri}/bin/niri msg action power-off-monitors";
-                resumeCommand = "${niri}/bin/niri msg action power-on-monitors";
+                command = toString (displayPower "off");
+                resumeCommand = toString (displayPower "on");
               }
             ];
           };
@@ -1195,7 +1451,7 @@ let
             fi
             base=${lib.escapeShellArg themeRoot}
             target="$base/$palette"
-            test -r "$target/niri.kdl"
+            test -r "$target/palette"
             if [[ $action != prepare && $action != sync ]]; then
               echo "$mode" > "$state/mode.new"
               mv -fT "$state/mode.new" "$state/mode"
@@ -1207,10 +1463,15 @@ let
             fi
             # Auto and forced Dark can look identical after sunset. Refresh just
             # the mode indicator in that case. Skip idle timer ticks entirely.
-            if [[ $action != prepare && -n ''${NIRI_SOCKET:-} && ( $action != sync || -e $state/pending ) ]]; then
+            if [[ $action != prepare && -n ''${WAYLAND_DISPLAY:-} && ( $action != sync || -e $state/pending ) ]]; then
               systemctl --user kill --kill-whom=main --signal=RTMIN+8 waybar.service || true
             fi
             [[ -e $state/pending ]] || exit 0
+
+            # Set only the borders. A full reload could reset Gaming Keys.
+            if ${isHypr} && [[ -n ''${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+              ${osConfig.programs.hyprland.package}/bin/hyprctl eval 'macPalette()' || true
+            fi
 
             for plugin in qt5ct qt6ct; do
               dir="''${XDG_CONFIG_HOME:-$HOME/.config}/$plugin"
@@ -1233,8 +1494,8 @@ let
             export GSETTINGS_SCHEMA_DIR="${pkgs.glib.getSchemaPath pkgs.gsettings-desktop-schemas}"
             gs=${pkgs.glib.bin}/bin/gsettings
             schema=org.gnome.desktop.interface
-            if [[ $action != prepare && -n ''${NIRI_SOCKET:-} && $target != "$current" ]]; then
-              ${niri}/bin/niri msg action load-config-file || true
+            if [[ $action != prepare && -n ''${WAYLAND_DISPLAY:-} && $target != "$current" ]]; then
+              if ! ${isHypr}; then ${niri}/bin/niri msg action load-config-file || true; fi
               ${pkgs.mako}/bin/makoctl reload || true
               systemctl --user --no-block try-restart swayosd.service mac-wallpaper.service || true
               ${pkgs.procps}/bin/pkill -"$signal" -u "$UID" -x foot || true
@@ -1299,7 +1560,7 @@ let
                   Description = "Update the desktop in Auto mode";
                   PartOf = [ "graphical-session.target" ];
                   After = [ "niri.service" ];
-                  ConditionEnvironment = "NIRI_SOCKET";
+                  ConditionEnvironment = "WAYLAND_DISPLAY";
                 };
                 Service = { Type = "oneshot"; ExecStart = "${themeCommand} sync"; };
               };
@@ -1473,7 +1734,7 @@ let
           Unit = {
             Description = "Warm screen tint";
             PartOf = [ "graphical-session.target" ];
-            ConditionEnvironment = "NIRI_SOCKET";
+            ConditionEnvironment = "WAYLAND_DISPLAY";
           };
           Service = {
             Environment = [ "GDK_BACKEND=wayland" ];
