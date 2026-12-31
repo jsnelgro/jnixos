@@ -79,6 +79,25 @@ Keep the installer modules and credentials private. If you previously ran
 Preserve any local work and restore the original non-Git installer directory
 before using this workflow. Git belongs in `~/jnixos`.
 
+## Trackpad
+
+| Gesture | Action |
+| --- | --- |
+| Scroll with two fingers | Classic scrolling. Move down to scroll down the page. |
+| Rest three fingers, then move | Drag files, select text or drag a title bar without clicking. |
+| Hold ⌘ and drag three fingers | Move a window from anywhere inside it. |
+| Swipe four fingers horizontally | Scroll through Niri columns. |
+| Swipe four fingers vertically | Open or close the overview. |
+
+Switch workspaces with Ctrl+Left or Ctrl+Right in apps. Use Ctrl+Option+Left
+or Ctrl+Option+Right on an empty workspace.
+
+Niri 26.04 needs a small patch to use libinput's three-finger drag and
+route four-finger swipes by direction. The first deploy builds Niri locally.
+Log out and back in after switching to start the new compositor. If Aurora
+ships another Niri version, the build warns and uses its stock gestures
+until the patch is reviewed. Classic scrolling stays enabled.
+
 ## Desktop controls
 
 | Action | How to use it |

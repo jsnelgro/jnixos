@@ -239,6 +239,55 @@ let
     niri = {
       nixos = { config, pkgs, ... }: {
         programs.niri.enable = true;
+        # Niri 26.04 hardcodes the swipe counts. Reuse its direction threshold
+        # and native animations, and let libinput handle button-down dragging.
+        # A new upstream version should never block an Aurora system update.
+        programs.niri.package =
+          if pkgs.niri.version != "26.04" then
+            lib.warn "Review the trackpad patch for Niri ${pkgs.niri.version}. Using stock gestures." pkgs.niri
+          else pkgs.niri.overrideAttrs (old: {
+            patches = (old.patches or []) ++ [
+              (pkgs.writeText "niri-macbook-trackpad.patch" ''
+                --- a/Cargo.toml
+                +++ b/Cargo.toml
+                @@ -76 +76 @@
+                -input = { version = "0.10.0", features = ["libinput_1_21"] }
+                +input = { version = "0.10.0", features = ["libinput_1_28"] }
+                --- a/src/input/mod.rs
+                +++ b/src/input/mod.rs
+                @@ -3747,8 +3747,2 @@
+                -        if event.fingers() == 3 {
+                +        if event.fingers() == 4 {
+                             self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
+                -
+                -            // We handled this event.
+                -            return;
+                -        } else if event.fingers() == 4 {
+                -            self.niri.layout.overview_gesture_begin();
+                -            self.niri.queue_redraw_all();
+                @@ -3814,2 +3808,2 @@
+                -                if let Some(output) = self.niri.output_under_cursor() {
+                +                if self.niri.output_under_cursor().is_some() {
+                                     if cx.abs() > cy.abs() {
+                @@ -3833,5 +3827,4 @@
+                                     } else {
+                -                        self.niri
+                -                            .layout
+                -                            .workspace_switch_gesture_begin(&output, true);
+                +                        self.niri.layout.overview_gesture_begin();
+                +                        self.niri.queue_redraw_all();
+                                     }
+                @@ -4686,2 +4679,7 @@
+                         let _ = device.config_tap_set_enabled(c.tap);
+                +        if device.config_3fg_drag_get_finger_count() >= 3 {
+                +            let _ = device.config_3fg_drag_set_enabled(
+                +                input::ThreeFingerDragState::EnabledThreeFinger,
+                +            );
+                +        }
+                         let _ = device.config_dwt_set_enabled(c.dwt);
+              '')
+            ];
+          });
         services.greetd = {
           enable = true;
           useTextGreeter = true;
@@ -310,7 +359,6 @@ let
                 touchpad {
                     tap
                     dwt
-                    natural-scroll
                     click-method "clickfinger"
                 }
             }
