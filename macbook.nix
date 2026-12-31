@@ -38,6 +38,9 @@
 #   Cmd+Option+M        Move back to Main   Cmd+Ctrl+F         Fullscreen
 #   Ctrl+Up             Overview            Ctrl+Left / Right  Change space in apps
 #   Ctrl+Option+Left / Right                Change space even on an empty desktop
+#   Caps+Space          Window controls     Caps+W/A/S/D       Focus by direction
+#   Caps+Shift+W/A/S/D  Move                Caps+Option+W/A/S/D Resize
+#   Caps+arrows         Focus display       Add Shift          Send window
 #   Cmd+Ctrl+arrows     Focus tiles         Add Shift          Move tiles
 #   Cmd+Ctrl+R          Cycle widths        Cmd+Ctrl+V         Float / tile
 #   Cmd+Shift+3 / 4 / 5 Capture screen / selection / window
@@ -392,13 +395,25 @@ let
             }
             overview { backdrop-color "#${p.panel}"; }
           '';
-          # Common layout and window rules, two sets of bindings. The gaming variant
-          # keeps search as the escape route, screen lock and the hardware controls.
-          layout = pkgs.writeText "mac-layout.kdl" ''
+          # Explicit XKB settings override locale1. Preserve Aurora's keyboard
+          # settings and make Caps a momentary Mod3 only on the desktop.
+          desktopKeyboard = let
+            xkb = osConfig.services.xserver.xkb;
+            options = lib.filter (s: s != "") [ xkb.options "lv5:caps_switch" ];
+          in ''
+            xkb {
+                model ${builtins.toJSON xkb.model}
+                layout ${builtins.toJSON xkb.layout}
+                variant ${builtins.toJSON xkb.variant}
+                options ${builtins.toJSON (lib.concatStringsSep "," options)}
+            }
+          '';
+          layout = inGame: pkgs.writeText "mac-layout.kdl" ''
             input {
                 keyboard {
                     repeat-delay 280
                     repeat-rate 35
+                    ${lib.optionalString (!inGame) desktopKeyboard}
                 }
                 touchpad {
                     tap
@@ -439,6 +454,60 @@ let
                 open-floating true
             }
 
+          '';
+
+          # Native bindings and the searchable menu share one action table.
+          # Rate-limit held keys separately from normal typing.
+          windowKeys = let
+            bind = rate: chord: label: run: { inherit rate chord label run; };
+            once = bind "repeat=false";
+            held = bind "cooldown-ms=90";
+            resize = key: axis: step:
+              held "Alt+${key}" "Resize ${axis} ${step}" ''set-window-${axis} "${step}"'';
+            arrows = { Up = "above"; Down = "below"; Left = "on left"; Right = "on right"; };
+          in [
+            (held "A" "Focus left"  "focus-column-or-monitor-left")
+            (held "D" "Focus right" "focus-column-or-monitor-right")
+            (held "W" "Focus up"    "focus-window-or-monitor-up")
+            (held "S" "Focus down"  "focus-window-or-monitor-down")
+
+            (held "Shift+A" "Move left"  "move-column-left")
+            (held "Shift+D" "Move right" "move-column-right")
+            (held "Shift+W" "Move up"    "move-window-up")
+            (held "Shift+S" "Move down"  "move-window-down")
+
+            (resize "A" "width"  "-5%")
+            (resize "D" "width"  "+5%")
+            (resize "W" "height" "+5%")
+            (resize "S" "height" "-5%")
+
+            (once "Q" "Stack or split left"  "consume-or-expel-window-left")
+            (once "E" "Stack or split right" "consume-or-expel-window-right")
+            (once "R" "Cycle width ½, ⅔, full" "switch-preset-window-width")
+            (once "Shift+R" "Reset height"   "reset-window-height")
+            (once "C" "Center window"        "center-window")
+            (once "V" "Float or tile"        "toggle-window-floating")
+            (once "M" "Maximize column"      "maximize-column")
+            (once "F" "Toggle fullscreen"    "fullscreen-window")
+          ] ++ lib.mapAttrsToList (dir: where:
+            once dir "Focus display ${where}" "focus-monitor-${lib.toLower dir}"
+          ) arrows ++ lib.mapAttrsToList (dir: where:
+            once "Shift+${dir}" "Send to display ${where}" "move-window-to-monitor-${lib.toLower dir}"
+          ) arrows;
+
+          windowControls = let
+            keys = chord: "Caps + " + lib.replaceStrings [ "Alt" "+" ] [ "Option" " + " ] chord;
+            rows = pkgs.writeText "window-controls.txt" (lib.concatMapStrings
+              (b: "${b.label}    ·    ${keys b.chord}\n") windowKeys);
+          in pkgs.writeShellScriptBin "mac-window-controls" ''
+            choice=$(${pkgs.fuzzel}/bin/fuzzel --dmenu --only-match --index --lines=12 --width=52 \
+              --mesg="Caps + Space   ·   WASD for windows   ·   Arrows for displays" \
+              --prompt="Window controls  " --placeholder="Type to filter, Return to run" < ${rows}) || exit 0
+            case "$choice" in
+              ${lib.concatStringsSep "\n" (lib.imap0 (i: b:
+                "${toString i}) exec ${niri}/bin/niri msg action ${b.run} ;;"
+              ) windowKeys)}
+            esac
           '';
 
           desktopKeys = ''
@@ -486,11 +555,14 @@ let
                 Mod+Shift+5 repeat=false { screenshot-window; }
                 Mod+Ctrl+Shift+3 repeat=false { screenshot-screen write-to-disk=false show-pointer=false; }
                 Mod+Ctrl+Shift+5 repeat=false { screenshot-window write-to-disk=false; }
+
+                Mod3+Space repeat=false hotkey-overlay-title="Window Controls (Caps + Space)" { spawn "${windowControls}/bin/mac-window-controls"; }
+                ${lib.concatMapStringsSep "\n" (b: "Mod3+${b.chord} ${b.rate} { ${b.run}; }") windowKeys}
           '';
 
           osd = "${pkgs.swayosd}/bin/swayosd-client";
           niriConfig = inGame: ''
-            include "${layout}"
+            include "${layout inGame}"
             include optional=true "${config.xdg.configHome}/niri/monitor.kdl"
             ${lib.optionalString inGame "recent-windows { off; }"}
             binds {
@@ -520,6 +592,10 @@ let
             extraConfig = niriConfig false;
           };
           services.polkit-gnome.enable = true;
+          home.packages = [ windowControls ];
+          xdg.desktopEntries.mac-window-controls = action "Window Controls" "input-keyboard"
+            "${windowControls}/bin/mac-window-controls"
+            [ "Caps Lock" "WASD" "shortcuts" "move" "focus" "resize" "stack" "float" "display" "monitor" ];
           xdg.configFile."niri/gaming.kdl".text = niriConfig true;
           macbook.themeFiles = forModes (_: p: { "niri.kdl" = niriColors p; });
           home.checks = map (mode: pkgs.runCommand "check-niri-${mode}" { } ''
@@ -814,7 +890,7 @@ let
             "Gaming keys ($game)" "Do Not Disturb ($quiet)" "Night tint ($night)" \
             'Calculator' 'Emoji' ${lib.optionalString (clipboardItems > 0) "'Clipboard history' 'Clear history'"} \
             'Wi-Fi' 'Bluetooth' 'Displays' 'Sound' 'Balanced power' 'Low power' \
-            'Shortcuts' 'Lock screen' 'Sleep' 'Log out' 'Restart' 'Shut down' |
+            'Window Controls' 'Shortcuts' 'Lock screen' 'Sleep' 'Log out' 'Restart' 'Shut down' |
             fuzzel --dmenu --only-match --prompt="Controls  " --lines=12) || exit 0
           case "$choice" in
             Applications) exec fuzzel ;;
@@ -838,6 +914,7 @@ let
             Sound)        exec pavucontrol ;;
             'Balanced power') exec powerprofilesctl set balanced ;;
             'Low power')  exec powerprofilesctl set power-saver ;;
+            'Window Controls') exec ${command config "window-controls"} ;;
             Shortcuts)    exec niri msg action show-hotkey-overlay ;;
             'Lock screen') exec ${locker} ;;
             'Log out')    exec niri msg action quit ;;

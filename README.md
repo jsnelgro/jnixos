@@ -79,6 +79,40 @@ Keep the installer modules and credentials private. If you previously ran
 Preserve any local work and restore the original non-Git installer directory
 before using this workflow. Git belongs in `~/jnixos`.
 
+## Window controls
+
+Hold **Caps Lock** and press **Space** to open **Window Controls**.
+Type an action or a key to filter the list. Return runs the selection
+and Esc closes it. The same menu is in **⌘ Space** and the top bar.
+
+Keep Caps held. **W/A/S/D** point up, left, down and right. **Shift**
+moves the selection and **Option** resizes it.
+
+| While holding Caps | What happens |
+| --- | --- |
+| W / A / S / D | Focus a neighbor. At the edge, focus continues onto the next display. |
+| Shift + A / D | Move the whole column left or right. |
+| Shift + W / S | Move the window up or down within its stack. |
+| Option + A / D | Make the column narrower or wider in 5% steps. |
+| Option + W / S | Make the window taller or shorter in 5% steps. |
+| Arrow keys | Go straight to the display in that direction. |
+| Shift + arrow keys | Send just the focused window to that display and follow it. |
+| Q / E | Join the column on the left or right. If already stacked, split out in that direction. |
+| R / Shift + R | Cycle through half, two-thirds and full width, or restore automatic height. |
+| C / V | Center the window or toggle between floating and tiled. |
+| M / F | Toggle maximum column width or fullscreen. |
+
+For example, **Caps + Shift + ↑** sends a window to the screen above
+the MacBook. **Caps + ↓** returns focus to the laptop, leaving the window
+above. To bring it back instead, use **Caps + Shift + ↓** while it has focus.
+
+For free positioning, press **Caps + V**. Shift + WASD now nudges the
+floating window and Option + WASD resizes it, still with Caps held.
+Hold a direction to keep moving or resizing.
+
+The existing ⌘ shortcuts still work. **Toggle Gaming Keys** restores
+normal Caps Lock and releases the Caps shortcuts until you switch back.
+
 ## Displays
 
 With the MacBook open and one external display active, the first login
