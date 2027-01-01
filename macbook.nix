@@ -88,6 +88,11 @@ let
     };
     generations = mkOption { type = types.addCheck types.int (n: n >= 2); default = 8; };
     touchID = mkOption { type = types.bool; default = true; };
+    mpk261 = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Play a KR-106 from a connected Akai MPK261 during the desktop session.";
+    };
     automaticTimeZone = mkOption {
       type = types.bool;
       default = true;
@@ -235,6 +240,225 @@ let
         ManagedOOMMemoryPressure = "kill";
         ManagedOOMSwap = "kill";
       };
+    };
+
+    # One session-local instrument. The USB MIDI node is only a presence
+    # signal. ALSA's sequencer shares the keys, and PipeWire owns the speakers.
+    instrument = {
+      nixos = { ... }: lib.mkIf cfg.mpk261 {
+        boot.kernelModules = [ "snd-seq-midi" ];
+        services.udev.extraRules = ''
+          SUBSYSTEM=="sound", KERNEL=="midiC*D0", ATTRS{idVendor}=="09e8", ATTRS{idProduct}=="0025", TAG+="systemd", SYMLINK+="snd/mpk261"
+        '';
+      };
+      home = { pkgs, ... }:
+        let
+          # Pin the header-only engine because the parameter indices are private
+          # to this release. Same source as nixpkgs' kr106, without the JUCE UI.
+          kr106 = pkgs.fetchFromGitHub {
+            owner = "kayrockscreenprinting";
+            repo = "ultramaster_kr106";
+            tag = "v2.5.13";
+            fetchSubmodules = true;
+            hash = "sha256-R0nvtdhhrT+ucpBSsWjJEUCInd4/0jDammlUsaCgL6M=";
+          };
+          source = pkgs.writeText "mpk261.cpp" ''
+            // SPDX-License-Identifier: GPL-3.0-only
+            #include <alsa/asoundlib.h>
+            #include <filesystem>
+            #include <DSP/KR106_DSP.h>
+            #include <KR106_Presets_JUCE.h>
+
+            constexpr int rate = 48000, frames = 128;
+
+            struct Instrument {
+                KR106DSP<float> dsp{6};
+                int program = 47; // A68 Synth Pad
+
+                Instrument() {
+                    dsp.SetOversample(2);
+                    dsp.Reset(rate, frames);
+                    dsp.SetParam(43, 1); // 106 mode
+                    dsp.SetParam(0, 2.0 / 12); // pitch wheel, ±2 semitones
+                    dsp.mIgnoreVelocity = false;
+                    dsp.mMasterVol = dsp.mMasterVolSmooth = 0.08f;
+                    select(program);
+                }
+
+                void select(int number) {
+                    program = (number + 128) % 128;
+                    const int *p = kFactoryPresets[128 + program].values;
+                    // KR-106's second bank has 7-bit sliders, stepped HPF and switches.
+                    // Leave performance controls (wheels, pedal, volume) untouched.
+                    for (int i = 3; i <= 19; ++i) {
+                        float v = p[i] / 127.f;
+                        if (i == 5) v = kr106::Voice<float>::dcoLfoDepth106_inverseTaper(v);
+                        if (i == 6) v = std::min(1.f, p[i] / 105.f);
+                        if (i == 9) v = p[i];
+                        dsp.SetParam(i, v);
+                    }
+                    for (int i = 23; i <= 35; ++i)
+                        if (i != 30 && i != 31) dsp.SetParam(i, p[i]);
+                }
+
+                void control(unsigned cc, int value) {
+                    float v = std::clamp(value, 0, 127) / 127.f;
+                    // LiveLite knobs: cutoff, resonance, filter envelope, filter LFO,
+                    // sub, noise, pulse width, LFO rate. Faders 1–5: level and ADSR.
+                    constexpr int knobs[] = {10, 11, 12, 13, 7, 8, 6, 3};
+                    if (cc >= 22 && cc <= 29) dsp.SetParam(knobs[cc - 22], v);
+                    if (cc >= 13 && cc <= 16) dsp.SetParam(cc + 3, v);
+                    switch (cc) {
+                        case 1: dsp.SetParam(42, 0.6f * v); dsp.ControlChange(1, v); break;
+                        case 7: case 12: dsp.mMasterVol = 0.16f * v * v; break;
+                        case 64: dsp.SetParam(21, value >= 64); break;
+                        case 74: dsp.SetParam(10, v); break;
+                        case 71: dsp.SetParam(11, v); break;
+                        case 115: if (value >= 64) select(program - 1); break;
+                        case 116: if (value >= 64) select(program + 1); break;
+                        case 117: if (value < 64) break; [[fallthrough]];
+                        case 120: case 123: dsp.SetParam(21, 0); dsp.AllNotesOff(); break;
+                    }
+                }
+
+                void midi(const snd_seq_event_t &event) {
+                    const auto &n = event.data.note;
+                    const auto &c = event.data.control;
+                    switch (event.type) {
+                        case SND_SEQ_EVENT_NOTEON:
+                            if (n.velocity) { dsp.NoteOn(n.note, n.velocity); break; }
+                            [[fallthrough]];
+                        case SND_SEQ_EVENT_NOTEOFF: dsp.NoteOff(n.note); break;
+                        case SND_SEQ_EVENT_CONTROLLER: control(c.param, c.value); break;
+                        case SND_SEQ_EVENT_PGMCHANGE: select(c.value); break;
+                        case SND_SEQ_EVENT_PITCHBEND: dsp.SetParam(36, c.value / 8192.f); break;
+                    }
+                }
+
+                void render(float *stereo) {
+                    float left[frames], right[frames];
+                    float *out[] = {left, right};
+                    dsp.ProcessBlock(nullptr, out, 2, frames);
+                    for (int i = 0; i < frames * 2; ++i) {
+                        float x = out[i % 2][i / 2];
+                        // Leave quiet passages alone and soften unusually loud chords.
+                        float excess = std::abs(x) - 0.6f;
+                        if (excess > 0) x = std::copysign(0.6f + 0.3f * std::tanh(excess / 0.3f), x);
+                        stereo[i] = std::isfinite(x) ? x : 0.f;
+                    }
+                }
+            };
+
+            int check(int result) {
+                if (result < 0) {
+                    fprintf(stderr, "MPK261: %s\n", snd_strerror(result));
+                    exit(1);
+                }
+                return result;
+            }
+
+            // Subscribe through the sequencer so PipeWire can share the same keyboard.
+            snd_seq_t *keyboard() {
+                std::error_code ec;
+                auto device = std::filesystem::read_symlink("/dev/snd/mpk261", ec).filename();
+                if (ec) check(-ec.value());
+                int card;
+                if (sscanf(device.c_str(), "midiC%dD0", &card) != 1) exit(1);
+                snd_seq_t *seq;
+                check(snd_seq_open(&seq, "default", SND_SEQ_OPEN_INPUT, 0));
+                check(snd_seq_set_client_name(seq, "MPK261 Synth"));
+                int port = check(snd_seq_create_simple_port(seq, "Keys",
+                    SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE | SND_SEQ_PORT_CAP_NO_EXPORT,
+                    SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION));
+                snd_seq_client_info_t *client;
+                snd_seq_client_info_alloca(&client);
+                snd_seq_client_info_set_client(client, -1);
+                while (snd_seq_query_next_client(seq, client) >= 0) {
+                    if (snd_seq_client_info_get_card(client) != card) continue;
+                    int id = snd_seq_client_info_get_client(client);
+                    check(snd_seq_connect_from(seq, port, id, 0)); // USB A
+                    snd_seq_connect_from(seq, port, id, 1); // USB B if present
+                    return seq;
+                }
+                fprintf(stderr, "Waiting for MPK261 MIDI ports\n");
+                exit(1); // systemd retries if USB enumeration is still in progress
+            }
+
+            int main() {
+                snd_seq_t *seq = keyboard();
+                snd_pcm_t *audio;
+                check(snd_pcm_open(&audio, "pipewire", SND_PCM_STREAM_PLAYBACK, 0));
+                check(snd_pcm_set_params(audio, SND_PCM_FORMAT_FLOAT_LE,
+                    SND_PCM_ACCESS_RW_INTERLEAVED, 2, rate, 1, 10667));
+                Instrument synth;
+                float stereo[2 * frames];
+                int tail = 0;
+                for (;;) {
+                    // Block on MIDI while idle. Keep a second of chorus tail after release.
+                    snd_seq_event_t *event;
+                    if (!tail) {
+                        do {
+                            check(snd_seq_event_input(seq, &event));
+                            synth.midi(*event);
+                        } while (synth.dsp.mKeysDown.none());
+                        check(snd_seq_nonblock(seq, 1));
+                        check(snd_pcm_prepare(audio));
+                        tail = rate / frames;
+                    }
+                    for (int i = 0; i < 256; ++i) {
+                        int r = snd_seq_event_input(seq, &event);
+                        if (r == -EAGAIN) break;
+                        check(r);
+                        synth.midi(*event);
+                    }
+                    synth.render(stereo);
+                    for (int pos = 0; pos < frames;) {
+                        int n = snd_pcm_writei(audio, stereo + 2 * pos, frames - pos);
+                        if (n <= 0) check(snd_pcm_recover(audio, n ? n : -EIO, 1));
+                        else pos += n;
+                    }
+                    for (int i = 0; i < synth.dsp.mActiveVoices; ++i)
+                        if (synth.dsp.GetVoice(i)->GetBusy()) tail = rate / frames;
+                    if (!--tail) {
+                        check(snd_pcm_drop(audio));
+                        check(snd_seq_nonblock(seq, 0));
+                    }
+                }
+            }
+          '';
+          synth = pkgs.runCommandCC "mpk261-synth" {
+            buildInputs = [ pkgs.alsa-lib ];
+            meta.license = lib.licenses.gpl3Only;
+          } ''
+            mkdir -p "$out/bin"
+            "$CXX" -std=c++17 -O3 -I${kr106}/Source ${source} -lasound -o "$out/bin/mpk261-synth"
+          '';
+        in lib.mkIf cfg.mpk261 {
+          # PathExists covers both hotplug and a keyboard present before login.
+          systemd.user.paths.mpk261 = {
+            Unit = {
+              Description = "Watch for the Akai MPK261";
+              PartOf = [ "graphical-session.target" ];
+            };
+            Path.PathExists = "/dev/snd/mpk261";
+            Install.WantedBy = [ "graphical-session.target" ];
+          };
+          systemd.user.services.mpk261 = {
+            Unit = {
+              Description = "Akai MPK261 · Ultramaster KR-106";
+              PartOf = [ "graphical-session.target" ];
+              BindsTo = [ "dev-snd-mpk261.device" ];
+              After = [ "dev-snd-mpk261.device" "pipewire.service" "wireplumber.service" ];
+            };
+            Service = {
+              ExecStart = "${synth}/bin/mpk261-synth";
+              Environment = [ "PIPEWIRE_LATENCY=128/48000" ];
+              Restart = "on-failure";
+              RestartSec = "2s";
+              NoNewPrivileges = true;
+            };
+          };
+        };
     };
 
     applications = {
