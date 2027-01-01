@@ -98,6 +98,23 @@ For manual control, set `macbook.automaticTimeZone = false;` in your NixOS
 configuration and redeploy. You can then use `sudo timedatectl set-timezone`
 with a zone from `timedatectl list-timezones`.
 
+## Audio outputs
+
+WirePlumber prefers plugged-in wired headphones, then the MacBook speakers,
+then HDMI or USB-C DisplayPort. With the speakers selected, connecting a
+monitor keeps audio on the Mac. Plugging in headphones switches to the jack.
+Unplugging them restores the previous available output.
+
+To use a monitor for sound, click the volume icon and choose it under
+**Output Devices**. WirePlumber remembers explicit choices ahead of automatic
+priorities. If a previously selected monitor keeps taking over, select
+**MacBook Pro Speakers** there once with headphones unplugged.
+
+Aurora manages speaker protection and stores the tuning on the Mac.
+If the speakers stay silent on a fresh install, follow
+[Aurora's speaker setup](https://aurorasilicon.org/nixos-aurora/docs/speakerguardd-v2/)
+while online. A working setup needs no repeat tuning after deploying.
+
 ## Play the Akai MPK261
 
 With the desktop logged in, connect the MPK261 over USB, turn it on and

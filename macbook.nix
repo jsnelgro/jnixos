@@ -242,6 +242,25 @@ let
       };
     };
 
+    audio.nixos = {
+      # Aurora handles speaker tuning, protection and headphone jack events.
+      aurora.speakers.stack = lib.mkDefault "sgv2";
+
+      # The jack (1100) and protected speakers (1000) should both beat a
+      # display. Change only automatic routing, leaving manual choices intact.
+      services.pipewire.wireplumber.extraConfig."90-macbook-outputs" = {
+        "monitor.alsa.rules" = [
+          {
+            matches = [ {
+              "media.class" = "Audio/Sink";
+              "api.alsa.card.name" = "~^Apple (HDMI|(USB-C )?DisplayPort).*";
+            } ];
+            actions.update-props."priority.session" = 800;
+          }
+        ];
+      };
+    };
+
     # One session-local instrument. The USB MIDI node is only a presence
     # signal. ALSA's sequencer shares the keys, and PipeWire owns the speakers.
     instrument = {
