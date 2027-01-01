@@ -79,6 +79,20 @@ Keep the installer modules and credentials private. If you previously ran
 Preserve any local work and restore the original non-Git installer directory
 before using this workflow. Git belongs in `~/jnixos`.
 
+## Browsers
+
+Firefox opens links by default. Use **⌘ Space → Helium** for Chromium-based
+testing. Both browsers use the same tab and developer tools shortcuts.
+
+To check an Xbox controller, open [Gamepad Tester](https://hardwaretester.com/gamepad)
+in Helium and press **A**. Moving the right stick should change axes 2 and 3.
+The left and right triggers should change B6 and B7.
+
+Helium uses the [official ARM64 Linux release](https://github.com/imputnet/helium-linux/releases/latest).
+For security updates, bump the version and the ARM64 tarball hash together in
+`helium.home` in [macbook.nix](macbook.nix) and redeploy. Aurora updates
+leave this pin unchanged.
+
 ## Automatic time zone
 
 When you connect to a network, GeoClue asks [BeaconDB](https://beacondb.net/)

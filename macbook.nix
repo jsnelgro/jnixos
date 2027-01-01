@@ -528,6 +528,55 @@ let
       };
     };
 
+    # Aurora's nixpkgs doesn't package Helium yet. Use the upstream ARM64 build.
+    helium.home = { pkgs, ... }:
+      let
+        version = "0.23.4.1";
+        helium = pkgs.stdenv.mkDerivation {
+          pname = "helium-bin";
+          inherit version;
+          src = pkgs.fetchurl {
+            url = "https://github.com/imputnet/helium-linux/releases/download/${version}/helium-${version}-arm64_linux.tar.xz";
+            hash = "sha256-OnyFcFCY4c+exTlobpVKfqtKsaY5QC0fG9nlJBC7QQ8=";
+          };
+          nativeBuildInputs = with pkgs; [ autoPatchelfHook wrapGAppsHook3 ];
+          buildInputs = with pkgs; [
+            stdenv.cc.cc.lib alsa-lib at-spi2-core cairo cups dbus expat glib
+            libgbm libx11 libxcb libxcomposite libxdamage libxext libxfixes
+            libxkbcommon libxrandr nspr nss pango udev gsettings-desktop-schemas
+          ];
+          # Chromium loads these at runtime, outside its linked dependencies.
+          runtimeDependencies = map lib.getLib (with pkgs; [
+            gtk3 gtk4 libdrm libglvnd libpulseaudio libva libxcursor pciutils
+            pipewire speechd-minimal wayland
+          ]);
+          dontStrip = true;
+          installPhase = ''
+            runHook preInstall
+            install -Dm644 helium.desktop "$out/share/applications/helium.desktop"
+            install -Dm644 product_logo_256.png "$out/share/icons/hicolor/256x256/apps/helium.png"
+            substituteInPlace "$out/share/applications/helium.desktop" \
+              --replace-fail 'Exec=helium' "Exec=$out/bin/helium"
+            substituteInPlace helium-wrapper \
+              --replace-fail 'CHROME_VERSION_EXTRA="custom"' 'CHROME_VERSION_EXTRA="NixOS"'
+
+            # Use GTK on Niri and the system Vulkan loader for the Apple GPU.
+            rm libqt{5,6}_shim.so libvulkan.so.1 chromedriver
+            mkdir -p "$out/bin" "$out/lib/helium"
+            cp -a . "$out/lib/helium/"
+            ln -s ${lib.getLib pkgs.vulkan-loader}/lib/libvulkan.so.1 "$out/lib/helium/"
+            ln -s "$out/lib/helium/helium-wrapper" "$out/bin/helium"
+            runHook postInstall
+          '';
+          preFixup = ''
+            gappsWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pkgs.coreutils pkgs.xdg-utils ]}")
+          '';
+          doInstallCheck = true;
+          installCheckPhase = ''"$out/bin/helium" --version'';
+          meta = { mainProgram = "helium"; platforms = [ "aarch64-linux" ]; };
+        };
+      in { home.packages = [ helium ]; };
+
     # Seed only the positions. After the first save, Displays owns monitor.kdl.
     displays.home = { config, osConfig, pkgs, ... }:
       let
@@ -745,12 +794,12 @@ let
             workspace "Main"
             workspace "Hidden"
             window-rule {
-                match app-id="(?i)^(firefox|steam)$"
+                match app-id="(?i)^(firefox|(net[.]imput[.])?helium|steam)$"
                 default-column-width { proportion 1.0; }
             }
             window-rule {
                 match app-id="(?i)^(org[.]pulseaudio[.]pavucontrol|pavucontrol|blueman-manager)$"
-                match app-id="(?i)firefox" title="^Picture-in-Picture$"
+                match app-id="(?i)(firefox|helium)" title="^Picture-in-Picture$"
                 open-floating true
             }
 
@@ -991,7 +1040,7 @@ let
                 }
                 {
                   name = "Browser";
-                  application.only = [ "/(?i)(firefox|chromium|google-chrome|brave-browser)/" ];
+                  application.only = [ "/(?i)(firefox|helium|chromium|google-chrome|brave-browser)/" ];
                   exact_match = true;
                   remap = {
                     Super-Alt-i = "Ctrl-Shift-i";
