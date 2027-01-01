@@ -119,8 +119,10 @@ while online. A working setup needs no repeat tuning after deploying.
 
 With the desktop logged in, connect the MPK261 over USB, turn it on and
 play. It also works if the keyboard is already connected when you log in.
-Each connection starts on **047 · Synth Pad**. Sound goes to the current
-PipeWire output. The synth sleeps after notes fade and stops on unplug.
+Sound goes to the current PipeWire output. The synth sleeps after notes
+fade and stops on unplug. After the Mac wakes, it reconnects automatically
+as soon as the keyboard is available. Each connection, including wake,
+starts on **047 · Synth Pad**.
 
 Press **Program Change** on the keyboard, choose the plain Program Change
 page, highlight **Program Number** with the up/down buttons and turn the
@@ -150,7 +152,9 @@ The following extras use the MPK261's LiveLite controller mapping.
 | F2–F5 | Attack, decay, sustain and release |
 
 If the keyboard was connected during the first deploy, reconnect it once.
-For silence, check the output volume and run `systemctl --user status mpk261.service`.
+If it goes silent later, check the output volume. To reconnect just the
+synth without unplugging the keyboard, run `systemctl --user restart mpk261.path`.
+For diagnostics, run `systemctl --user status mpk261.path mpk261.service`.
 If `/dev/snd/mpk261` is missing, try a powered USB hub.
 [Akai documents an M1 USB issue on older firmware](https://support.akaipro.com/en/support/solutions/articles/69000831517-akai-pro-mpk249-and-mpk261-updating-firmware-for-m1-compatibility).
 To use the controller without the automatic synth, set `macbook.mpk261 = false;`

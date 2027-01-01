@@ -344,6 +344,11 @@ let
                     const auto &n = event.data.note;
                     const auto &c = event.data.control;
                     switch (event.type) {
+                        case SND_SEQ_EVENT_PORT_UNSUBSCRIBED:
+                            // ALSA can remove a port while the USB device is still present.
+                            // Exiting lets mpk261.path check for the current card again.
+                            if (event.source.client == SND_SEQ_CLIENT_SYSTEM) exit(0);
+                            break;
                         case SND_SEQ_EVENT_NOTEON:
                             if (n.velocity) { dsp.NoteOn(n.note, n.velocity); break; }
                             [[fallthrough]];
@@ -453,11 +458,18 @@ let
             "$CXX" -std=c++17 -O3 -I${kr106}/Source ${source} -lasound -o "$out/bin/mpk261-synth"
           '';
         in lib.mkIf cfg.mpk261 {
+          # USB can keep the same device node across suspend while the MIDI
+          # subscription or PipeWire stream goes stale. Stop the old synth
+          # with its watcher, then let PathExists handle even a late USB return.
+          services.swayidle.events.after-resume =
+            "${pkgs.systemd}/bin/systemctl --user --no-block restart mpk261.path";
+
           # PathExists covers both hotplug and a keyboard present before login.
           systemd.user.paths.mpk261 = {
             Unit = {
               Description = "Watch for the Akai MPK261";
               PartOf = [ "graphical-session.target" ];
+              PropagatesStopTo = [ "mpk261.service" ];
             };
             Path.PathExists = "/dev/snd/mpk261";
             Install.WantedBy = [ "graphical-session.target" ];
